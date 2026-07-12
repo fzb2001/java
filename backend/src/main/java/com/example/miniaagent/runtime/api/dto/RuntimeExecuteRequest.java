@@ -1,0 +1,34 @@
+package com.example.miniaagent.runtime.api.dto;
+
+import lombok.Data;
+
+import java.util.Map;
+
+/**
+ * Runtime 执行请求 DTO
+ * <p>
+ * 封装执行 Agent 的请求参数。
+ */
+@Data
+public class RuntimeExecuteRequest {
+
+    /**
+     * 要执行的 Agent ID
+     */
+    private Long agentId;
+
+    /**
+     * 会话 ID
+     */
+    private String conversationId;
+
+    /**
+     * 用户输入内容
+     */
+    private String userInput;
+
+    /**
+     * 变量映射
+     */
+    private Map<String, Object> variables;
+}

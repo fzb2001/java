@@ -1,0 +1,1 @@
+INSERT INTO system_user (username, nickname) VALUES ('admin', '管理员');

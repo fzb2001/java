@@ -1,0 +1,25 @@
+1. 为什么需要这个模块？
+2. 它解决什么问题？
+3. 它负责什么？
+4. 它不负责什么？
+5. 它依赖谁？
+6. 谁依赖它？
+7. 如果以后替换实现，哪些模块不用改？
+
+
+固定流程
+Blueprint（平台蓝图）
+        ↓
+Architecture Principles（架构原则）
+        ↓
+Module Overview（模块概述）
+        ↓
+Module Design（模块设计）
+        ↓
+ADR（架构决策）
+        ↓
+API Design（接口设计）
+        ↓
+AI Coding（AI编码）
+        ↓
+Architecture Review（架构评审）
