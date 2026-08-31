@@ -15,7 +15,7 @@ const routes = [
       {
         path: 'runtime',
         name: 'Runtime',
-        component: () => import('@/views/coming-soon/ComingSoon.vue')
+        component: () => import('@/views/runtime/RuntimeConsole.vue')
       },
       {
         path: 'planner',
