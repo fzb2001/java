@@ -1,986 +1,1209 @@
-\# Architecture Principles（架构设计原则）
+# Mini Agent Runtime Architecture Principles
 
+Version: 1.1
 
+Status: Architecture Stable
 
-> Version：1.0
 
->
+---
 
-> Status：Stable
+# 0. 文档目的
 
->
 
-> Last Update：2026-07
+本文档定义 Mini Agent Runtime 的核心架构原则。
 
->
 
-> 本文档定义 Mini Enterprise Agent Platform 的核心架构原则。
+目标：
 
-> 所有模块设计、代码实现、架构演进必须遵循本文档。
+保证系统长期演进过程中：
 
-> 如需修改，请先进行 Architecture Review（架构评审）。
+- 模块职责清晰
+- 边界稳定
+- 避免过度耦合
 
 
+所有后续模块设计：
 
-\---
+必须遵守本文档原则。
 
 
+---
 
-\# 一、设计目标（Design Goals）
+# AP-001 Runtime 是协调中心，而不是执行中心
 
 
+## Principle
 
-Mini Enterprise Agent Platform 的目标不是开发一个聊天机器人，而是构建一个能够持续演进的企业级 Agent Runtime。
 
+Runtime负责：
 
+- 生命周期管理
+- 模块调度
+- 状态协调
+- 事件管理
 
-平台必须满足：
 
+Runtime不负责：
 
+- 业务逻辑
+- Tool执行
+- 任务规划
 
-\- 可扩展（Extensible）
 
-\- 可维护（Maintainable）
+---
 
-\- 可组合（Composable）
+# AP-002 Runtime 不理解业务
 
-\- 可测试（Testable）
 
-\- 可演进（Evolvable）
+Runtime不知道：
 
-\- 高内聚、低耦合（High Cohesion, Low Coupling）
 
+服务器监控
 
+订单处理
 
-所有架构设计均围绕以上目标展开。
+数据分析
 
 
 
-\---
+Runtime只知道：
 
 
+任务
 
-\# 二、总体原则（Global Principles）
+状态
 
+事件
 
+能力
 
-\## AP-001 Runtime 是平台唯一执行入口
 
 
+业务由：
 
-整个系统只有一个 Runtime。
+Action
 
+Tool
 
+完成。
 
-所有请求必须经过 Runtime。
 
+---
 
+# AP-003 模块之间通过明确边界通信
 
-禁止任何模块绕过 Runtime。
 
+禁止：
 
+模块直接访问其他模块内部。
 
-\---
 
+例如：
 
+错误：
 
-\## AP-002 Runtime 不包含业务逻辑
 
+Pipeline
 
+直接修改
 
-Runtime 只负责：
+Planner内部状态
 
 
 
-\- 生命周期管理
+正确：
 
-\- Pipeline 调度
 
-\- 异常处理
+Pipeline
 
-\- 执行入口
+↓
 
+AgentContext
 
+↓
 
-Runtime 不理解：
+EventBus
 
 
 
-\- Tool
+---
 
-\- LLM
+# AP-004 EventBus负责事件传播
 
-\- CPU
 
-\- Server
+EventBus职责：
 
-\- Report
-
-\- Memory
-
-
-
-\---
-
-
-
-\## AP-003 Runtime 保持稳定
-
-
-
-新增能力不得修改 Runtime 核心逻辑。
-
-
-
-优先采用扩展，而不是修改。
-
-
-
-遵循：
-
-
-
-Open Closed Principle（开闭原则）
-
-
-
-\---
-
-
-
-\# 三、Pipeline Principles（流水线原则）
-
-
-
-\## AP-004 Pipeline 只负责执行顺序
-
-
-
-Pipeline 决定：
-
-
-
-谁先执行。
-
-
-
-谁后执行。
-
-
-
-Pipeline 不负责业务。
-
-
-
-\---
-
-
-
-\## AP-005 Pipeline 不理解业务
-
-
-
-Pipeline 不关心：
-
-
-
-CPU
-
-
-
-邮件
-
-
-
-数据库
-
-
-
-AI
-
-
-
-Workflow
-
-
-
-Pipeline 只执行 Node。
-
-
-
-\---
-
-
-
-\## AP-006 Pipeline 通过 Node 扩展能力
-
-
-
-任何新增能力，应优先新增 Node。
-
-
-
-而不是修改 Pipeline。
-
+- 发布事件
+- 订阅事件
+- 解耦模块
 
 
 例如：
 
 
+PlanStepStartedEvent
 
-PlannerNode
+PlanStepCompletedEvent
 
+ExecutionPlanCompletedEvent
 
 
-ToolNode
 
+EventBus不负责：
 
+业务处理。
 
-MemoryNode
 
+---
 
+# AP-005 Agent生命周期与任务生命周期分离
 
-ReflectionNode
 
+系统存在多个状态。
 
 
-\---
+## Lifecycle State
 
 
+描述：
 
-\# 四、Node Principles（节点原则）
+Agent运行生命周期。
 
 
+例如：
 
-\## AP-007 一个 Node 只负责一种能力
 
+CREATED
 
+RUNNING
 
-Node 必须职责单一。
+FINISHED
 
+FAILED
 
 
-禁止一个 Node 同时负责：
 
+属于：
 
+Runtime。
 
-Planner
 
+---
 
+## Execution State
 
-Tool
 
+描述：
 
+任务执行状态。
 
-Memory
 
+例如：
 
 
-\---
+PENDING
 
+RUNNING
 
+SUCCESS
 
-\## AP-008 Node 之间禁止直接调用
+FAILED
 
 
 
-禁止：
+属于：
 
+ExecutionPlan。
 
 
-PlannerNode
+---
 
+## Step State
 
 
-↓
+描述：
 
+单个步骤状态。
 
 
-ToolNode
+属于：
 
+PlanStep。
 
 
-Node 之间只允许通过 AgentContext 共享数据。
+---
 
+# AP-006 Conversation Context 与 Runtime Context 分离
 
 
-\---
+## Principle
 
 
+对话历史和任务执行状态不是同一种数据。
 
-\## AP-009 Node 可插拔
 
+ConversationContext负责：
 
+- Session
+- Message History
+- 用户交流记录
 
-新增或删除 Node 不影响 Runtime。
 
+AgentContext负责：
 
+- 当前任务执行
+- ExecutionPlan
+- RuntimeData
+- ExecutionHistory
 
-\---
 
+二者生命周期不同。
 
 
-\# 五、Context Principles（上下文原则）
+---
 
+# AP-007 AgentContext 是运行状态空间
 
 
-\## AP-010 AgentContext 是唯一共享上下文
+AgentContext 是一次 Agent 执行过程中的共享上下文。
 
 
+结构：
 
-所有模块共享 AgentContext。
 
+AgentContext
 
+├── executionPlan（ExecutionPlan）
 
-禁止共享全局变量。
+├── runtimeData（RuntimeData）
 
+├── executionHistory（ExecutionHistory）
 
+├── state（State）
 
-\---
+└── metadata 字段（conversationId / userId / traceId / source / variables）
 
 
 
-\## AP-011 AgentContext 不负责业务
+AgentContext不是：
 
+- 数据库
+- Memory
+- Conversation存储
 
 
-Context 只是数据载体。
+---
 
+# AP-008 一个 AgentContext 对应一个 ExecutionPlan
 
 
-禁止在 Context 中编写业务逻辑。
+## Principle
 
 
+V1阶段：
 
-\---
 
+One Context
 
+    |
 
-\## AP-012 Context 是模块之间唯一通信方式
+    |
 
+One ExecutionPlan
 
 
-禁止：
 
+原因：
 
+保持执行边界。
 
-Planner
 
+复杂任务：
 
+未来通过：
 
-↓
+- Multi Agent
+- Child AgentContext
 
+解决。
 
 
-Memory
+---
 
+# AP-009 Planner负责规划，不负责执行
 
 
-直接调用。
+Planner职责：
 
+输入：
 
 
-统一通过 Context。
+Agent 定义
 
+AgentContext（UserInput / Metadata）
 
 
-\---
 
-
-
-\# 六、Planner Principles（规划器原则）
-
-
-
-\## AP-013 Planner 永远返回 ExecutionPlan
-
-
-
-Planner 的职责：
-
-
-
-Goal
-
-
-
-↓
-
+输出：
 
 
 ExecutionPlan
 
 
 
-Planner 不负责执行。
+Planner不调用业务能力。
 
 
+---
 
-\---
+# AP-010 ExecutionPlan 是执行核心对象
 
 
+ExecutionPlan描述：
 
-\## AP-014 Planner 不调用 Tool
+- 任务目标
+- 执行步骤
+- 当前状态
+- 执行结果
 
 
+生命周期：
 
-Planner 负责规划。
 
 
+Planner创建
 
-Tool 负责执行。
+↓
 
+Pipeline执行
 
+↓
 
-职责分离。
+状态更新
 
+↓
 
+Reflection分析
 
-\---
+↓
 
+完成
 
 
-\## AP-015 Planner 不依赖 LLM
 
+Planner是创建者。
 
 
-LLM 可以实现 Planner。
+不是所有者。
 
 
+---
 
-但 Planner 不依赖某个具体模型。
+# AP-011 Pipeline负责执行编排
 
 
+Pipeline职责：
 
-支持：
 
 
+读取ExecutionPlan
 
-Rule Planner
+↓
 
+执行PlanStep
 
+↓
 
-LLM Planner
+调用Action
 
+↓
 
+更新Context
 
-Workflow Planner
 
 
+Pipeline不负责：
 
-Hybrid Planner
+- 任务拆分
+- 业务判断
+- Tool实现
 
 
+---
 
-\---
+# AP-012 Context负责数据共享，Event负责状态通知
 
 
+## Principle
 
-\# 七、Execution Principles（执行原则）
 
+模块通信分为两类。
 
 
-\## AP-016 ExecutionPlan 描述执行计划
+数据：
 
+通过：
 
 
-ExecutionPlan 是计划。
+AgentContext
 
 
 
-不是执行器。
+状态变化：
 
+通过：
 
 
-\---
+EventBus
 
 
 
-\## AP-017 ExecutionPlan 不负责执行
+禁止：
 
+所有信息全部塞入Context。
 
 
-ExecutionPlan 只描述：
+---
 
+# AP-013 PlanStep是最小执行单位
 
 
-目标
+PlanStep描述：
 
+一个具体执行步骤。
 
 
-步骤
+包含：
 
+- stepId
+- name
+- description
+- action
+- inputMapping
+- outputKey
+- status
+- result
+- errorMessage
 
 
-状态
+Pipeline围绕PlanStep执行。
 
 
+---
 
-执行由 Pipeline 完成。
+# AP-014 Action负责能力抽象
 
 
+Action描述：
 
-\---
-
-
-
-\## AP-018 PlanStep 表示最小执行单元
-
-
-
-每个 Step 应具有明确职责。
-
-
-
-避免复杂嵌套。
-
-
-
-\---
-
-
-
-\# 八、Module Principles（模块原则）
-
-
-
-\## AP-019 模块独立演进
-
-
-
-每个模块拥有独立职责。
-
+需要完成什么。
 
 
 例如：
 
 
+QUERY_DEVICE
 
-Runtime
+ANALYZE_DATA
 
-
-
-Planner
-
+GENERATE_REPORT
 
 
-Memory
+
+Action不关心：
+
+具体实现。
 
 
+---
+
+# AP-015 Tool负责提供具体能力
+
+
+Tool提供：
+
+实际执行能力。
+
+
+例如：
+
+- Database
+- HTTP
+- SNMP
+- MQTT
+- File
+
+
+关系：
+
+
+Action
+
+↓
+
+ToolRegistry
+
+↓
 
 Tool
 
 
 
-LLM
+---
 
+# AP-016 ExecutionPlan不绑定Tool
 
 
-Reflection
+错误：
 
 
+PlanStep
 
-Workflow
+绑定
 
+SNMPTool
 
 
-MCP
 
+正确：
 
 
-\---
+PlanStep
 
+描述目标
 
+Action
 
-\## AP-020 模块禁止循环依赖
+选择能力
 
+ToolRegistry
 
+提供实现
 
-模块之间只能单向依赖。
 
 
+原因：
 
-禁止形成循环引用。
+支持动态替换。
 
 
+---
 
-\---
+# AP-017 RuntimeData负责步骤间数据流转
 
 
+RuntimeData保存：
 
-\## AP-021 模块遵循统一目录结构
-
-
-
-推荐：
-
-
-
-api
-
-
-
-domain
-
-
-
-application
-
-
-
-infrastructure
-
-
-
-config
-
-
-
-\---
-
-
-
-\# 九、Extension Principles（扩展原则）
-
-
-
-\## AP-022 优先新增模块
-
-
-
-新增能力：
-
-
-
-优先新增模块。
-
-
-
-避免修改已有模块。
-
-
-
-\---
-
-
-
-\## AP-023 优先新增 Node
-
-
-
-新增执行能力：
-
-
-
-优先新增 Node。
-
-
-
-避免修改 Pipeline。
-
-
-
-\---
-
-
-
-\## AP-024 优先接口编程
-
-
-
-Runtime 面向接口。
-
-
-
-不面向实现。
-
+执行过程中的业务数据。
 
 
 例如：
 
 
+serverMetric
 
-Planner
+analysisResult
 
-
-
-Memory
-
-
-
-ToolExecutor
+report
 
 
 
-\---
+数据流：
 
 
 
-\# 十、Architecture Principles（架构原则）
-
-
-
-\## AP-025 稳定依赖抽象
-
-
-
-高层模块依赖接口。
-
-
-
-低层模块实现接口。
-
-
-
-遵循：
-
-
-
-Dependency Inversion Principle（依赖倒置原则）
-
-
-
-\---
-
-
-
-\## AP-026 数据流保持单向
-
-
-
-推荐：
-
-
-
-Request
-
-
+Step1
 
 ↓
 
+RuntimeData
 
+↓
+
+Step2
+
+
+
+---
+
+# AP-018 RuntimeData 与 ExecutionHistory 分离
+
+
+RuntimeData：
+
+保存：
+
+业务结果。
+
+
+例如：
+
+
+CPU=95%
+
+
+
+ExecutionHistory：
+
+保存：
+
+执行轨迹。
+
+
+例如：
+
+
+调用SNMP
+
+耗时200ms
+
+成功
+
+
+
+二者职责不同。
+
+
+---
+
+# AP-019 AgentContext不是长期存储
+
+
+AgentContext：
+
+属于运行状态。
+
+
+生命周期：
+
+
+Create
+
+↓
+
+Execute
+
+↓
+
+Complete
+
+
+
+长期数据进入：
+
+- Database
+- Memory
+- Persistence Layer
+
+
+---
+
+# AP-020 LLM不是系统核心控制器
+
+
+LLM负责：
+
+- 理解
+- 推理
+- 生成
+
+
+但是：
+
+系统流程由：
 
 Runtime
-
-
-
-↓
-
-
 
 Pipeline
 
+控制。
 
 
-↓
+禁止：
 
+LLM直接控制整个系统。
 
 
-Node
+---
 
+# AP-021 Tool调用必须经过管理层
 
 
-↓
+禁止：
 
+LLM直接调用：
 
 
-Context
-
-
-
-↓
-
-
-
-Result
-
-
-
-禁止逆向调用。
-
-
-
-\---
-
-
-
-\## AP-027 能力优于实现
-
-
-
-平台关注：
-
-
-
-Planner
-
-
-
-Memory
-
-
-
-Tool
-
-
-
-而不是：
-
-
-
-DeepSeek
-
-
-
-OpenAI
-
-
-
-Qwen
-
-
-
-实现可以替换。
-
-
-
-能力保持稳定。
-
-
-
-\---
-
-
-
-\## AP-028 设计优先于编码
-
-
-
-所有模块必须遵循：
-
-
-
-Architecture
-
-
-
-↓
-
-
-
-Design
-
-
-
-↓
-
-
+Database
 
 API
 
 
 
+正确：
+
+
+LLM
+
 ↓
 
+Action
 
+↓
 
-Implementation
+ToolRegistry
 
+↓
 
-
-禁止先编码后设计。
-
-
-
-\---
-
-
-
-\## AP-029 所有重要设计必须记录 ADR
+Tool
 
 
 
-任何影响架构的重要决策：
+---
+
+# AP-022 能力必须可扩展
 
 
+新增能力：
 
-必须生成：
+不能修改Runtime。
 
-
-
-Architecture Decision Record（ADR）。
-
-
-
-\---
-
-
-
-\## AP-030 简单优先
-
-
-
-在满足扩展性的前提下：
-
-
-
-优先采用最简单设计。
-
-
-
-避免过度设计。
-
-AP-031：平台内部统一使用 Platform Action（平台动作）作为执行语言，业务能力通过 Action 参数表达，而不是新增平台动作类型。
 
 例如：
 
-ActionType：TOOL_CALL
-Tool：query_cpu
-Args：{server:"A"}
-
-而不是：
-
-ActionType：QUERY_CPU
-ActionType：QUERY_MEMORY
-ActionType：QUERY_DISK
-ActionType：QUERY_NETWORK
+新增：
 
 
-AP-032：任何架构设计只解决当前阶段的问题，不提前设计未来能力；当新需求出现时，在保持架构原则不变的前提下逐步演进。
+MQTT Tool
 
-\---
+SNMP Tool
 
 
 
-\# 十一、总结（Summary）
+只需要：
+
+注册能力。
+
+
+---
+
+# AP-023 优先设计边界，再设计实现
+
+
+设计顺序：
 
 
 
-Mini Enterprise Agent Platform 始终坚持：
+职责
+
+↓
+
+接口
+
+↓
+
+数据模型
+
+↓
+
+实现
 
 
 
-Runtime 保持稳定。
+避免：
+
+代码驱动架构。
+
+
+---
+
+# AP-024 保持Version演进
+
+
+系统通过版本演进。
+
+
+例如：
+
+
+V1:
+
+
+单Agent
+
+线性Pipeline
 
 
 
-能力通过 Node 扩展。
+V2:
+
+
+Memory
+
+Reflection
+
+Persistence
 
 
 
-模块之间低耦合。
+V3:
+
+
+Multi-Agent
+
+Workflow
 
 
 
-上下文统一共享。
+---
+
+# AP-025 避免过早复杂化
+
+
+当前阶段：
+
+优先：
+
+- 清晰边界
+- 可运行
+- 可扩展
+
+
+不提前引入：
+
+- 分布式调度
+- DAG Workflow
+- Agent Mesh
+
+
+---
+
+# AP-026 Runtime执行流程统一
+
+
+标准流程：
 
 
 
-设计优先于实现。
+Request
+
+↓
+
+Runtime
+
+↓
+
+Create AgentContext
+
+↓
+
+Lifecycle (start)
+
+↓
+
+Pipeline
+
+↓
+
+PlannerNode（Planner 生成 ExecutionPlan）
+
+↓
+
+ExecutorNode（执行 PlanStep）
+
+↓
+
+Tool / AgentExecutor
+
+↓
+
+Update Context
+
+↓
+
+Lifecycle (finish / failed)
+
+↓
+
+Response
 
 
 
-持续演进，而非持续重构。
+---
+
+# AP-027 Creator 与 Owner 分离
+
+
+创建对象的模块：
+
+不一定拥有对象生命周期。
+
+
+例如：
+
+
+Planner：
+
+创建ExecutionPlan。
+
+
+但是：
+
+Runtime管理生命周期。
+
+
+---
+
+# AP-028 状态变化必须可观察
+
+
+重要状态变化：
+
+必须产生事件。
+
+
+例如：
+
+
+PlanStepStarted
+
+PlanStepCompleted
+
+ExecutionPlanCompleted
 
 
 
+支持：
+
+- Monitoring
+- Debug
+- Reflection
+
+
+---
+
+# AP-029 Agent系统必须支持失败恢复
+
+
+执行失败：
+
+不能直接结束。
+
+
+流程：
+
+
+
+Retry
+
+↓
+
+Reflection
+
+↓
+
+RePlan
+
+
+
+---
+
+# AP-030 Runtime设计面向企业演进
+
+
+架构需要支持：
+
+
+未来：
+
+- Memory
+- MCP
+- Multi-Agent
+- Workflow
+- Observability
+
+
+---
+
+# AP-031 Planner支持多种规划模式
+
+
+Planner支持：
+
+
+## Template Planning
+
+
+固定任务模板。
+
+
+## LLM Planning
+
+
+动态任务推理。
+
+
+二者共存。
+
+
+---
+
+# AP-032 Pipeline支持执行模型演进
+
+
+当前：
+
+
+Linear Pipeline
+
+
+
+未来：
+
+
+DAG Workflow
+
+
+
+---
+
+# AP-033 Action 与 Tool 分离
+
+
+Action:
+
+业务能力。
+
+
+Tool:
+
+技术实现。
+
+
+避免：
+
+业务逻辑绑定基础设施。
+
+
+---
+
+# AP-034 Context必须保持最小化
+
+
+Context只保存：
+
+运行必须数据。
+
+
+禁止：
+
+成为万能对象。
+
+
+---
+
+# AP-035 架构文档优先
+
+
+任何重大设计：
+
+必须先形成：
+
+- Design Document
+- ADR
+
+
+再进入代码实现。
+
+
+---
+
+# AP-036 Conversation Context 属于独立领域
+
+
+Conversation：
+
+属于：
+
+交互领域。
+
+
+Runtime：
+
+属于：
+
+执行领域。
+
+
+二者通过：
+
+Request连接。
+
+
+---
+
+# AP-037 ExecutionHistory 是系统记忆来源之一
+
+
+ExecutionHistory用于：
+
+- Reflection
+- Monitoring
+- Debug
+
+
+未来可以进入：
+
+长期经验学习。
+
+
+---
+
+# AP-038 RuntimeData未来支持Schema
+
+
+V1:
+
+
+Map<String,Object>
+
+
+
+未来：
+
+
+DataObject
+
+Schema
+
+Validation
+
+
+
+---
+
+# Summary
+
+
+Mini Agent Runtime核心原则：
+
+
+1. Runtime负责协调。
+
+2. Planner负责规划。
+
+3. ExecutionPlan描述任务。
+
+4. Pipeline负责执行。
+
+5. Action抽象能力。
+
+6. Tool提供能力。
+
+7. AgentContext保存运行状态。
+
+8. Conversation保存交流历史。
+
+9. EventBus负责事件通信。
+
+10. 文档驱动架构演进。
