@@ -12,7 +12,10 @@ import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
  * 排除 Redis 自动配置，Redis 暂时只引入依赖不使用。
  */
 @SpringBootApplication(exclude = {RedisAutoConfiguration.class})
-@MapperScan("com.example.miniaagent.mapper")
+@MapperScan({
+        "com.example.miniaagent.agent.infrastructure.mapper",
+        "com.example.miniaagent.system.infrastructure.mapper"
+})
 public class MiniAgentApplication {
 
     /**

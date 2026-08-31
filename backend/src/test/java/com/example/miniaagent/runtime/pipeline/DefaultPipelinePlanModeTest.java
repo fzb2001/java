@@ -1,0 +1,146 @@
+package com.example.miniaagent.runtime.pipeline;
+
+import com.example.miniaagent.agent.domain.Agent;
+import com.example.miniaagent.agent.domain.AgentContext;
+import com.example.miniaagent.agent.domain.ExecutionHistory;
+import com.example.miniaagent.event.DefaultEventBus;
+import com.example.miniaagent.event.ExecutionPlanCompletedEvent;
+import com.example.miniaagent.event.PlanStepCompletedEvent;
+import com.example.miniaagent.event.PlanStepStartedEvent;
+import com.example.miniaagent.planner.core.DefaultPlanner;
+import com.example.miniaagent.planner.model.ExecutionPlan;
+import com.example.miniaagent.planner.model.PlanStatus;
+import com.example.miniaagent.planner.model.PlanStep;
+import com.example.miniaagent.planner.model.PlanStepStatus;
+import com.example.miniaagent.runtime.api.vo.RuntimeResult;
+import com.example.miniaagent.tool.DefaultToolRegistry;
+import com.example.miniaagent.tool.demo.AnalyzeMetricTool;
+import com.example.miniaagent.tool.demo.GenerateReportTool;
+import com.example.miniaagent.tool.demo.QueryMetricTool;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * DefaultPipeline 计划模式（executePlan）单元测试
+ * <p>
+ * 手动装配（不启动 Spring / DB），验证：
+ * - 三步"服务器指标分析"链路端到端成功
+ * - RuntimeData / ExecutionHistory / 事件发布
+ * - Fail-Fast 失败路径
+ */
+class DefaultPipelinePlanModeTest {
+
+    private DefaultPipeline pipeline;
+    private DefaultEventBus eventBus;
+    private AgentContext context;
+
+    @BeforeEach
+    void setUp() {
+        DefaultToolRegistry toolRegistry = new DefaultToolRegistry(List.of(
+                new QueryMetricTool(),
+                new AnalyzeMetricTool(),
+                new GenerateReportTool()
+        ));
+        toolRegistry.init();
+
+        eventBus = new DefaultEventBus();
+
+        // 节点模式与本测试无关，传入空节点列表
+        pipeline = new DefaultPipeline(List.of(), toolRegistry, eventBus);
+
+        Agent agent = new Agent();
+        agent.setId(1L);
+        agent.setName("服务器监控Agent");
+
+        context = new AgentContext();
+        context.setConversationId("conv-1");
+        context.setUserInput("分析服务器CPU异常");
+        context.setTraceId("trace-1");
+        context.setAgentId(1L);
+    }
+
+    @Test
+    void executePlan_runsMetricAnalysisEndToEnd() {
+        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+
+        RuntimeResult result = pipeline.executePlan(contextAgent(), context, plan);
+
+        // 计划与结果状态
+        assertTrue(result.getSuccess(), "result.success 应为 true");
+        assertEquals(PlanStatus.FINISHED, plan.getStatus());
+        for (PlanStep step : plan.getSteps()) {
+            assertEquals(PlanStepStatus.SUCCESS, step.getStatus(), "步骤应全部 SUCCESS: " + step.getName());
+        }
+
+        // RuntimeData 数据契约
+        assertNotNull(context.getRuntimeData().get("serverMetrics"));
+        assertNotNull(context.getRuntimeData().get("analysisResult"));
+        Object report = context.getRuntimeData().get("report");
+        assertNotNull(report);
+        assertTrue(String.valueOf(report).contains("服务器指标分析报告"));
+        assertTrue(String.valueOf(report).contains("CRITICAL"), "默认 server-001 应判定为 CRITICAL");
+
+        // plan.result 与 result.data 为最终报告
+        assertEquals(report, plan.getResult());
+        assertEquals(report, result.getData());
+
+        // ExecutionHistory 记录 3 条
+        ExecutionHistory history = context.getExecutionHistory();
+        assertEquals(3, history.size());
+        assertTrue(history.getEntries().stream().allMatch(e -> e.isSuccess()));
+    }
+
+    @Test
+    void executePlan_publishesEvents() {
+        AtomicInteger started = new AtomicInteger();
+        AtomicInteger completed = new AtomicInteger();
+        AtomicInteger planCompleted = new AtomicInteger();
+        eventBus.subscribe(PlanStepStartedEvent.class, e -> started.incrementAndGet());
+        eventBus.subscribe(PlanStepCompletedEvent.class, e -> completed.incrementAndGet());
+        eventBus.subscribe(ExecutionPlanCompletedEvent.class, e -> planCompleted.incrementAndGet());
+
+        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        pipeline.executePlan(contextAgent(), context, plan);
+
+        assertEquals(3, started.get(), "应发布 3 次 PlanStepStartedEvent");
+        assertEquals(3, completed.get(), "应发布 3 次 PlanStepCompletedEvent");
+        assertEquals(1, planCompleted.get(), "应发布 1 次 ExecutionPlanCompletedEvent");
+    }
+
+    @Test
+    void executePlan_failsFastOnUnknownAction() {
+        // 构造一个 action 无对应 Tool 的计划
+        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        plan.getSteps().get(1).setAction("NONEXISTENT_TOOL");
+
+        RuntimeResult result = pipeline.executePlan(contextAgent(), context, plan);
+
+        assertFalse(result.getSuccess());
+        assertEquals(PlanStatus.FAILED, plan.getStatus());
+        assertEquals(PlanStepStatus.FAILED, plan.getSteps().get(1).getStatus());
+        assertNotNull(plan.getSteps().get(1).getErrorMessage());
+        assertTrue(plan.getSteps().get(1).getErrorMessage().contains("Tool not found"));
+        // Fail-Fast：Step3 未执行
+        assertEquals(PlanStepStatus.PENDING, plan.getSteps().get(2).getStatus());
+        // 失败也发布事件与历史：Step1 成功 + Step2 失败 = 2 条
+        assertEquals(2, context.getExecutionHistory().size());
+        assertFalse(context.getExecutionHistory().getLastEntry().isSuccess());
+        assertNull(result.getData());
+    }
+
+    private Agent contextAgent() {
+        Agent agent = new Agent();
+        agent.setId(1L);
+        agent.setName("服务器监控Agent");
+        return agent;
+    }
+}

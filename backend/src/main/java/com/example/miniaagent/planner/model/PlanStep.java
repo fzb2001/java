@@ -2,68 +2,81 @@ package com.example.miniaagent.planner.model;
 
 import lombok.Data;
 
+import java.util.HashMap;
 import java.util.Map;
 
 /**
  * 计划步骤
  * <p>
- * 表示执行计划中的一个具体步骤。
+ * PlanStep 是 ExecutionPlan 中最小的执行单元。
+ * Runtime 会按照 PlanStep 顺序完成整个计划。
+ * <p>
+ * PlanStep 描述需要完成的任务，以及如何获取输入、如何保存输出。
+ * 具体如何完成，由 Runtime 决定。
+ * <p>
+ * 符合 AP-018: PlanStep 表示最小执行单元
+ * 符合 AP-033: Action 与 Tool 分离
  */
 @Data
 public class PlanStep {
 
     /**
-     * 步骤 ID
+     * Step唯一标识，用于 Trace、日志、事件使用
      */
-    private String id;
+    private String stepId;
 
     /**
-     * 步骤名称
+     * Step名称，方便阅读、日志输出
      */
     private String name;
 
     /**
-     * 步骤描述
+     * 步骤详细任务描述（供 LLM 或人阅读）
      */
     private String description;
 
     /**
-     * 步骤类型（如：PLANNER、TOOL、LLM、MEMORY 等）
+     * 能力标识，如 "QUERY_METRIC"。Pipeline 将用此去 ToolRegistry 查找具体工具
      */
-    private String stepType;
+    private String action;
 
     /**
-     * 步骤参数
+     * 数据契约，键为 Tool 入参名，值为 RuntimeData 中的 JsonPath（如 "$.cpuResult"）
      */
-    private Map<String, Object> parameters;
+    private Map<String, String> inputMapping = new HashMap<>();
 
     /**
-     * 是否为关键步骤（失败则整个计划失败）
+     * 结果存储键，Tool 执行后的结果将存入 AgentContext.RuntimeData 的此键名下
      */
-    private Boolean critical;
+    private String outputKey;
 
     /**
-     * 重试次数
+     * 当前Step状态，PENDING、RUNNING、SUCCESS、FAILED、SKIPPED
      */
-    private Integer retryCount;
+    private PlanStepStatus status;
 
     /**
-     * 超时时间（毫秒）
+     * 当前Step执行结果，下一步执行可能依赖
      */
-    private Long timeout;
+    private Object result;
 
     /**
-     * 前置步骤 ID（用于定义执行顺序）
+     * 失败时的错误信息
      */
-    private String preStepId;
+    private String errorMessage;
 
     /**
-     * 下一步骤 ID（成功后执行）
+     * 添加输入映射
+     *
+     * @param paramName 参数名（Tool 需要的参数名）
+     * @param jsonPath  在 RuntimeData 中的位置
+     * @return PlanStep 实例，支持链式调用
      */
-    private String nextStepId;
-
-    /**
-     * 失败时的步骤 ID
-     */
-    private String failStepId;
+    public PlanStep addInputMapping(String paramName, String jsonPath) {
+        if (inputMapping == null) {
+            inputMapping = new HashMap<>();
+        }
+        inputMapping.put(paramName, jsonPath);
+        return this;
+    }
 }

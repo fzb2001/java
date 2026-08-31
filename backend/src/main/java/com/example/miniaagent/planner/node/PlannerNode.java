@@ -8,12 +8,13 @@ import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.pipeline.PipelineNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
  * Planner 节点
  * <p>
- * Pipeline 中的规划器节点，负责调用 Planner 生成执行计划。
+ * Pipeline 中的规划器节点（@Order(1)，先于 ExecutorNode 执行），负责调用 Planner 生成执行计划。
  * Planner 只负责生成 ExecutionPlan，不负责执行。
  * <p>
  * 符合 AP-013: Planner 永远返回 ExecutionPlan
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@Order(1)
 @RequiredArgsConstructor
 public class PlannerNode implements PipelineNode {
 

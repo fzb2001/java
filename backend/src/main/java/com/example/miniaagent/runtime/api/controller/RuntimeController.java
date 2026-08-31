@@ -12,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 /**
  * Runtime 控制器
  * <p>
@@ -50,6 +52,11 @@ public class RuntimeController {
         context.setUserInput(request.getUserInput());
         context.setVariables(request.getVariables());
         context.setState(State.CREATED);
+        // 填充运行时元数据（供 Planner / Trace / 权限校验使用）
+        context.setAgentId(agent.getId());
+        context.setUserId(request.getUserId());
+        context.setTraceId(UUID.randomUUID().toString());
+        context.setSource(request.getSource() != null ? request.getSource() : "API");
 
         RuntimeResult result = agentRuntime.execute(agent, context);
 

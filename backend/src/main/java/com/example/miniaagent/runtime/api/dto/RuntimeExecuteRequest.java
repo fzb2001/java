@@ -31,4 +31,14 @@ public class RuntimeExecuteRequest {
      * 变量映射
      */
     private Map<String, Object> variables;
+
+    /**
+     * 发起人 ID，用于权限校验和个性化
+     */
+    private String userId;
+
+    /**
+     * 调用来源，如 "WEB" / "API" / "CRON"
+     */
+    private String source;
 }

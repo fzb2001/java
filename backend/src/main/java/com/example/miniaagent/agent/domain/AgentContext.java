@@ -10,12 +10,26 @@ import java.util.Map;
 /**
  * Agent 运行时上下文
  * <p>
- * 用于存储 Agent 执行过程中的会话信息和状态数据。
- * 是所有模块之间唯一的通信方式。
+ * AgentContext 是一次 Agent 执行过程中的共享状态空间。
+ * 它负责保存当前任务执行状态、ExecutionPlan、Runtime运行数据、Tool执行记录、系统元数据。
  * <p>
+ * AgentContext ≠ ConversationContext。
+ * ConversationContext 负责历史交流，AgentContext 负责当前任务执行。
+ * <p>
+ * 结构：
+ * AgentContext
+ * ├── ExecutionContext（执行上下文）
+ * │
+ * ├── RuntimeData（运行数据）
+ * │
+ * ├── ExecutionHistory（执行历史）
+ * │
+ * └── Metadata（元数据）
+ * <p>
+ * 符合 AP-007: AgentContext 是运行状态空间
+ * 符合 AP-008: 一个 AgentContext 对应一个 ExecutionPlan
  * 符合 AP-010: AgentContext 是唯一共享上下文
- * 符合 AP-011: AgentContext 不负责业务
- * 符合 AP-012: Context 是模块之间唯一通信方式
+ * 符合 AP-019: AgentContext 不是长期存储
  */
 @Data
 public class AgentContext {
@@ -44,6 +58,36 @@ public class AgentContext {
      * 执行计划，由 Planner 生成
      */
     private ExecutionPlan executionPlan;
+
+    /**
+     * 运行数据，负责保存执行过程中的业务数据，用于 PlanStep 之间的数据传递
+     */
+    private RuntimeData runtimeData;
+
+    /**
+     * 执行历史，负责记录 Agent 执行轨迹，用于 Reflection、Debug、Monitoring、Trace
+     */
+    private ExecutionHistory executionHistory;
+
+    /**
+     * Agent ID
+     */
+    private Long agentId;
+
+    /**
+     * 用户 ID，用于权限校验和个性化
+     */
+    private String userId;
+
+    /**
+     * 追踪 ID，用于全链路日志追踪
+     */
+    private String traceId;
+
+    /**
+     * 调用来源，如 "WEB" / "API" / "CRON"
+     */
+    private String source;
 
     /**
      * 获取变量值
@@ -93,5 +137,29 @@ public class AgentContext {
      */
     public boolean hasVariable(String key) {
         return variables != null && variables.containsKey(key);
+    }
+
+    /**
+     * 获取 RuntimeData，如果不存在则创建
+     *
+     * @return RuntimeData 实例
+     */
+    public RuntimeData getRuntimeData() {
+        if (runtimeData == null) {
+            runtimeData = new RuntimeData();
+        }
+        return runtimeData;
+    }
+
+    /**
+     * 获取 ExecutionHistory，如果不存在则创建
+     *
+     * @return ExecutionHistory 实例
+     */
+    public ExecutionHistory getExecutionHistory() {
+        if (executionHistory == null) {
+            executionHistory = new ExecutionHistory();
+        }
+        return executionHistory;
     }
 }
