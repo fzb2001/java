@@ -14,9 +14,12 @@ import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.planner.model.PlanStepStatus;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.tool.DefaultToolRegistry;
+import com.example.miniaagent.tool.RuleToolSelector;
 import com.example.miniaagent.tool.demo.AnalyzeMetricTool;
 import com.example.miniaagent.tool.demo.GenerateReportTool;
 import com.example.miniaagent.tool.demo.QueryMetricTool;
+import com.example.miniaagent.tool.model.Capability;
+import com.example.miniaagent.tool.model.CapabilityMetadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * DefaultPipeline 计划模式（executePlan）单元测试
  * <p>
  * 手动装配（不启动 Spring / DB），验证：
- * - 三步"服务器指标分析"链路端到端成功
+ * - 三步"服务器指标分析"链路端到端成功（两阶段 Capability → Tool 解析）
  * - RuntimeData / ExecutionHistory / 事件发布
  * - Fail-Fast 失败路径
  */
@@ -45,21 +48,27 @@ class DefaultPipelinePlanModeTest {
 
     @BeforeEach
     void setUp() {
-        DefaultToolRegistry toolRegistry = new DefaultToolRegistry(List.of(
-                new QueryMetricTool(),
-                new AnalyzeMetricTool(),
-                new GenerateReportTool()
-        ));
-        toolRegistry.init();
+        // 手工注册"服务器指标分析"能力域（ADR-006 开发人员注册）
+        DefaultToolRegistry toolRegistry = new DefaultToolRegistry();
+        Capability metricAnalysis = new Capability();
+        metricAnalysis.setMetadata(CapabilityMetadata.builder()
+                .capabilityId("metric-analysis")
+                .name("服务器指标分析")
+                .description("查询服务器运行指标、分析异常原因并生成文本报告")
+                .type("METRIC_ANALYSIS")
+                .build());
+        metricAnalysis
+                .addTool(new QueryMetricTool())
+                .addTool(new AnalyzeMetricTool())
+                .addTool(new GenerateReportTool());
+        toolRegistry.registerCapability(metricAnalysis);
 
         eventBus = new DefaultEventBus();
+        // V1 规则选择器（LLM 选择器的占位）
+        RuleToolSelector toolSelector = new RuleToolSelector();
 
         // 节点模式与本测试无关，传入空节点列表
-        pipeline = new DefaultPipeline(List.of(), toolRegistry, eventBus);
-
-        Agent agent = new Agent();
-        agent.setId(1L);
-        agent.setName("服务器监控Agent");
+        pipeline = new DefaultPipeline(List.of(), toolRegistry, toolSelector, eventBus);
 
         context = new AgentContext();
         context.setConversationId("conv-1");
@@ -118,7 +127,7 @@ class DefaultPipelinePlanModeTest {
 
     @Test
     void executePlan_failsFastOnUnknownAction() {
-        // 构造一个 action 无对应 Tool 的计划
+        // 构造一个无对应 Capability/Tool 的计划
         ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
         plan.getSteps().get(1).setAction("NONEXISTENT_TOOL");
 
@@ -128,7 +137,7 @@ class DefaultPipelinePlanModeTest {
         assertEquals(PlanStatus.FAILED, plan.getStatus());
         assertEquals(PlanStepStatus.FAILED, plan.getSteps().get(1).getStatus());
         assertNotNull(plan.getSteps().get(1).getErrorMessage());
-        assertTrue(plan.getSteps().get(1).getErrorMessage().contains("Tool not found"));
+        assertTrue(plan.getSteps().get(1).getErrorMessage().contains("No executable tool"));
         // Fail-Fast：Step3 未执行
         assertEquals(PlanStepStatus.PENDING, plan.getSteps().get(2).getStatus());
         // 失败也发布事件与历史：Step1 成功 + Step2 失败 = 2 条

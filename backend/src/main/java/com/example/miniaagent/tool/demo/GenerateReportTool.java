@@ -1,8 +1,8 @@
 package com.example.miniaagent.tool.demo;
 
 import com.example.miniaagent.tool.Tool;
+import com.example.miniaagent.tool.model.ToolMetadata;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -13,21 +13,17 @@ import java.util.Map;
 /**
  * 生成分析报告 Tool
  * <p>
- * 能力标识：GENERATE_REPORT
+ * 能力单元：GENERATE_REPORT（属于 "metric-analysis" 能力域）
  * <p>
  * V1 示例 Tool：读取指标与分析结论，拼装成可读的文本报告，作为整条执行链路的最终输出。
  * <p>
- * 输入：
- * - metrics（可选）：QueryMetricTool 输出的指标 Map
- * - analysis（可选）：AnalyzeMetricTool 输出的分析结果 Map
- * <p>
+ * 输入：metrics（可选）、analysis（可选）
  * 输出：String 类型的多行报告
  * <p>
  * 符合 AP-015: Tool 负责提供具体能力
  * 符合 AP-033: Action 与 Tool 分离
  */
 @Slf4j
-@Component
 public class GenerateReportTool implements Tool {
 
     @Override
@@ -36,8 +32,19 @@ public class GenerateReportTool implements Tool {
     }
 
     @Override
-    public String getDescription() {
-        return "根据服务器指标与分析结论生成文本报告";
+    public ToolMetadata getMetadata() {
+        return ToolMetadata.builder()
+                .toolId("generate-report")
+                .name("生成分析报告")
+                .type("REPORT_GENERATE")
+                .description("根据服务器指标与分析结论生成文本报告")
+                .inputSchema(Map.of(
+                        "metrics", "Object，服务器指标（QUERY_METRIC 的输出）",
+                        "analysis", "Object，分析结果（ANALYZE_METRIC 的输出）"))
+                .outputSchema(Map.of(
+                        "report", "String，多行文本报告"))
+                .permission("REPORT_GENERATE")
+                .build();
     }
 
     @Override

@@ -1,8 +1,8 @@
 package com.example.miniaagent.tool.demo;
 
 import com.example.miniaagent.tool.Tool;
+import com.example.miniaagent.tool.model.ToolMetadata;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,20 +12,17 @@ import java.util.Map;
 /**
  * 分析服务器指标 Tool
  * <p>
- * 能力标识：ANALYZE_METRIC
+ * 能力单元：ANALYZE_METRIC（属于 "metric-analysis" 能力域）
  * <p>
  * V1 示例 Tool：读取 QueryMetricTool 产出的指标，按阈值判断服务器是否异常并给出原因列表。
  * <p>
- * 输入：
- * - metrics（必填）：QueryMetricTool 输出的指标 Map（含 cpu / mem / disk / status 等）
- * <p>
+ * 输入：metrics（必填，QueryMetricTool 输出的指标 Map）
  * 输出：Map 包含 level（NORMAL / WARNING / CRITICAL）、issues（异常原因列表）、summary
  * <p>
  * 符合 AP-015: Tool 负责提供具体能力
  * 符合 AP-033: Action 与 Tool 分离
  */
 @Slf4j
-@Component
 public class AnalyzeMetricTool implements Tool {
 
     /**
@@ -49,8 +46,21 @@ public class AnalyzeMetricTool implements Tool {
     }
 
     @Override
-    public String getDescription() {
-        return "分析服务器指标，判断是否异常并生成原因列表";
+    public ToolMetadata getMetadata() {
+        return ToolMetadata.builder()
+                .toolId("analyze-metric")
+                .name("分析服务器指标")
+                .type("METRIC_ANALYZE")
+                .description("根据服务器指标判断是否异常并生成原因列表")
+                .inputSchema(Map.of(
+                        "metrics", "Object，服务器指标（QUERY_METRIC 的输出）"))
+                .outputSchema(Map.of(
+                        "level", "String，健康级别 NORMAL/WARNING/CRITICAL",
+                        "issues", "List<String>，异常原因列表",
+                        "summary", "String，分析摘要",
+                        "serverId", "String，服务器ID"))
+                .permission("DEVICE_READ")
+                .build();
     }
 
     @Override

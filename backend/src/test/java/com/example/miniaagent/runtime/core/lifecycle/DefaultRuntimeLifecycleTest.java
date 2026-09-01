@@ -7,6 +7,7 @@ import com.example.miniaagent.event.DefaultEventBus;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.pipeline.DefaultPipeline;
 import com.example.miniaagent.tool.DefaultToolRegistry;
+import com.example.miniaagent.tool.RuleToolSelector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +34,8 @@ class DefaultRuntimeLifecycleTest {
         // 手动装配 Pipeline（空节点，生命周期测试不关心节点逻辑）
         DefaultPipeline pipeline = new DefaultPipeline(
                 List.of(),
-                new DefaultToolRegistry(List.of()),
+                new DefaultToolRegistry(),
+                new RuleToolSelector(),
                 new DefaultEventBus()
         );
         lifecycle = new DefaultRuntimeLifecycle(pipeline);

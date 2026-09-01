@@ -151,7 +151,8 @@ plan.status = RUNNING
    ↓
 for each PlanStep:
    1. 从 RuntimeData 按 inputMapping 提取入参
-   2. toolRegistry.getTool(action) 查找 Tool
+   2. 两阶段解析 Tool：matchCapabilities(action) → selectCapability
+      → getToolMetadata(capabilityId, action) → selectTool → resolveTool
    3. tool.execute(input) 执行
    4. 结果按 outputKey 存入 RuntimeData
    5. 更新 Step 状态为 SUCCESS，推进 currentStep
@@ -179,7 +180,7 @@ FAILED
 
 1. 获取当前 Step
 2. 从 RuntimeData 提取输入数据（inputMapping）
-3. 查找 Tool（ToolRegistry.getTool(action)）
+3. 两阶段解析 Tool（先选 Capability，再选 Tool，见 §7）
 4. 执行能力（tool.execute）
 5. 保存结果（outputKey → RuntimeData）
 6. 更新状态
@@ -205,8 +206,14 @@ for (Map.Entry<String, String> entry : currentStep.getInputMapping().entrySet())
     toolInput.put(paramName, value);
 }
 
-// 3. 查找 Tool 并执行
-Tool tool = toolRegistry.getTool(currentStep.getAction());
+// 3. 两阶段解析 Tool（ADR-003：先选 Capability，再选 Tool）
+//    阶段一：Action → 候选 Capability（Registry 能力匹配）
+List<CapabilityMetadata> capCandidates = toolRegistry.matchCapabilities(currentStep.getAction());
+String capabilityId = toolSelector.selectCapability(currentStep.getAction(), capCandidates, context);
+//    阶段二：Capability 内 → 候选 Tool（Registry 提供 Metadata，决策层选择）
+List<ToolMetadata> toolCandidates = toolRegistry.getToolMetadata(capabilityId, currentStep.getAction());
+String toolId = toolSelector.selectTool(currentStep.getAction(), capabilityId, toolCandidates, context);
+Tool tool = toolRegistry.resolveTool(capabilityId, toolId);   // 定位 Tool 实例
 Object rawResult = tool.execute(toolInput);
 
 // 4. 将结果存入 RuntimeData（使用 outputKey）
