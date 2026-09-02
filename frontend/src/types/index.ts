@@ -59,3 +59,32 @@ export interface RuntimeExecuteRequest {
   userId?: string
   source?: string
 }
+
+/** 聊天消息 */
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  /** 用户输入或最终报告文本 */
+  content: string
+  /** 最终报告（assistant） */
+  report?: string
+  /** 执行步骤（assistant，用于折叠详情） */
+  steps?: PlanStep[]
+  /** 执行是否成功 */
+  success?: boolean
+  /** 失败原因 */
+  errorMessage?: string
+  /** pending=正在执行 done=完成 error=失败 */
+  status: 'pending' | 'done' | 'error'
+  createdAt: number
+}
+
+/** 聊天会话 */
+export interface ChatConversation {
+  id: string
+  title: string
+  agentId: number
+  messages: ChatMessage[]
+  createdAt: number
+  updatedAt: number
+}

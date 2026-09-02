@@ -1,1 +1,0 @@
-import{_ as e,c as n,b as c,r as t,o as s}from"./index-DVTw0VTM.js";const a={},r={class:"coming-soon-container"};function _(i,m){const o=t("el-empty");return s(),n("div",r,[c(o,{description:"Coming Soon"})])}const d=e(a,[["render",_],["__scopeId","data-v-495aac83"]]);export{d as default};
