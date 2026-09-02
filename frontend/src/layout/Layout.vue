@@ -111,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ChatDotRound,
@@ -138,7 +138,17 @@ const backendStatusText = computed(() =>
 
 onMounted(() => {
   void chat.init()
+  window.addEventListener('focus', handleWindowFocus)
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', handleWindowFocus)
+})
+
+/** 页面重新获得焦点时，若 Agent 尚未加载（如后端后启动），自动重试 */
+const handleWindowFocus = () => {
+  void chat.refreshIfNeeded()
+}
 
 const handleNewChat = () => {
   chat.searchQuery = ''

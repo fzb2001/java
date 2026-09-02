@@ -8,6 +8,16 @@
       <span class="chat-title">{{ activeTitle }}</span>
       <div class="topbar-right">
         <el-select
+          v-model="chat.selectedModel"
+          class="model-select"
+          value-key="name"
+          placeholder="选择模型"
+          :loading="modelLoading"
+        >
+          <el-option v-for="m in chat.llmModels" :key="m.name" :label="m.label" :value="m" />
+        </el-select>
+        <el-select
+          v-if="chat.agents.length > 0"
           v-model="chat.selectedAgentId"
           class="agent-select"
           placeholder="选择 Agent"
@@ -48,19 +58,20 @@
 
             <template v-else>
               <div class="msg-bubble assistant">
-                <div v-if="msg.status === 'pending'" class="typing">
+                <!-- 尚未收到任何内容时显示打字指示器 -->
+                <div v-if="msg.status === 'pending' && !msg.content" class="typing">
                   <span class="typing-dot"></span>
                   <span class="typing-dot"></span>
                   <span class="typing-dot"></span>
                   <span class="typing-text">正在执行</span>
                 </div>
                 <template v-else>
-                  <div v-if="msg.status === 'error'" class="msg-error">
+                  <div v-if="msg.status === 'error' && !msg.content" class="msg-error">
                     <el-icon :size="14"><WarningFilled /></el-icon>
                     <span>{{ msg.content }}</span>
                   </div>
                   <div v-else class="msg-content">
-                    <pre class="report-text">{{ msg.content }}</pre>
+                    <pre class="report-text" :class="{ streaming: msg.status === 'pending' }">{{ msg.content }}</pre>
                     <div v-if="msg.steps && msg.steps.length" class="detail-block">
                       <button
                         class="detail-toggle"
@@ -113,8 +124,9 @@
         </button>
       </div>
       <p class="composer-hint">
-        {{ chat.selectedAgent ? `当前 Agent：${chat.selectedAgent.name}` : '未选择 Agent' }}
-        · Ctrl + Enter 发送
+        <template v-if="chat.selectedAgent">Agent：{{ chat.selectedAgent.name }} · </template>
+        <template v-if="chat.selectedModel">模型：{{ chat.selectedModel.label }} · </template>
+        Enter 发送
       </p>
     </div>
   </div>
@@ -145,9 +157,10 @@ const isExecuting = computed(() =>
   chat.messages.some((m) => m.role === 'assistant' && m.status === 'pending')
 )
 const canSend = computed(
-  () => draft.value.trim().length > 0 && !!chat.selectedAgentId && !isExecuting.value
+  () => draft.value.trim().length > 0 && !!chat.selectedModel && !isExecuting.value
 )
 const agentLoading = computed(() => chat.agents.length === 0 && !chat.backendOnline)
+const modelLoading = computed(() => chat.llmModels.length === 0 && !chat.backendOnline)
 
 const statusType = (s?: string) =>
   ({
@@ -195,7 +208,11 @@ const resetComposer = () => {
 }
 
 const onKeydown = (e: KeyboardEvent) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+  // 回车发送（Shift+Enter 换行），兼容 Ctrl/Cmd+Enter
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    void doSend()
+  } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault()
     void doSend()
   }
@@ -295,7 +312,11 @@ onMounted(() => {
 }
 
 .agent-select {
-  width: 200px;
+  width: 180px;
+}
+
+.model-select {
+  width: 180px;
 }
 
 /* ---------- Message stream ---------- */
@@ -487,6 +508,19 @@ onMounted(() => {
   word-break: break-word;
   font-family: inherit;
   color: var(--app-text);
+}
+
+/* 流式输出中的闪烁光标 */
+.report-text.streaming::after {
+  content: '▍';
+  color: var(--app-accent);
+  animation: caret-blink 1s step-start infinite;
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
 }
 
 /* 执行详情折叠块 */
@@ -681,6 +715,10 @@ onMounted(() => {
 
   .agent-select {
     width: 150px;
+  }
+
+  .model-select {
+    width: 140px;
   }
 }
 </style>

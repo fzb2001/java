@@ -88,3 +88,10 @@ export interface ChatConversation {
   createdAt: number
   updatedAt: number
 }
+
+/** 大模型信息（后端 mini-agent.llm.models 中的可用模型） */
+export interface LlmModelInfo {
+  name: string
+  label: string
+  model: string
+}

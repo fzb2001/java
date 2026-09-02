@@ -1,12 +1,15 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Agent, ChatConversation, ChatMessage } from '@/types'
-import { listAgents, ping, runtimeExecute } from '@/api'
+import type { Agent, ChatConversation, ChatMessage, LlmModelInfo } from '@/types'
+import { listAgents, listLlmModels, ping, streamChat } from '@/api'
 import * as chatApi from '@/api/chat'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 
 const THEME_KEY = 'agent.chat.theme'
+
+/** 未选择 Agent 时的默认系统提示词 */
+const DEFAULT_SYSTEM_PROMPT = '你是一个智能助手，请用中文简洁、准确地回答用户的问题。'
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
@@ -23,6 +26,8 @@ export const useChatStore = defineStore('chat', () => {
   const activeId = ref<string | null>(null)
   const agents = ref<Agent[]>([])
   const selectedAgentId = ref<number | null>(null)
+  const llmModels = ref<LlmModelInfo[]>([])
+  const selectedModel = ref<LlmModelInfo | null>(null)
   const theme = ref<ThemeMode>('light')
   const backendOnline = ref(false)
 
@@ -47,7 +52,19 @@ export const useChatStore = defineStore('chat', () => {
   })
 
   async function init(): Promise<void> {
-    await Promise.all([loadConversations(), loadAgents(), loadTheme(), checkBackend()])
+    await Promise.all([loadConversations(), loadAgents(), loadLlmModels(), loadTheme(), checkBackend()])
+  }
+
+  async function loadLlmModels(): Promise<void> {
+    try {
+      const response = await listLlmModels()
+      llmModels.value = response.data.data || []
+      if (llmModels.value.length > 0 && !selectedModel.value) {
+        selectedModel.value = llmModels.value[0]
+      }
+    } catch {
+      llmModels.value = []
+    }
   }
 
   async function loadConversations(): Promise<void> {
@@ -67,6 +84,13 @@ export const useChatStore = defineStore('chat', () => {
       }
     } catch {
       agents.value = []
+    }
+  }
+
+  /** 当 Agent / 模型列表为空时，重新加载（用于后端晚于前端启动的场景） */
+  async function refreshIfNeeded(): Promise<void> {
+    if (agents.value.length === 0 || llmModels.value.length === 0) {
+      await Promise.all([loadAgents(), loadLlmModels(), checkBackend()])
     }
   }
 
@@ -121,14 +145,18 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
-   * 发送消息并执行 Agent。
-   * 用户消息入列 -> 调 runtimeExecute -> 更新 assistant 消息。
+   * 发送消息并执行（流式输出）。
+   * 用户消息入列 -> SSE 流式接收模型回复 -> 逐段更新 assistant 消息。
+   * 不依赖 Agent：未选择 Agent 时使用默认系统提示词，仅需选择模型即可对话。
+   * 注意：消息对象 push 进响应式数组后，后续更新必须通过响应式代理（liveMsg）修改，
+   * 直接改原始对象不会触发 Vue 重新渲染（会卡在"正在执行"）。
    */
   async function sendMessage(text: string): Promise<void> {
     const input = text.trim()
     if (!input) return
-    const agentId = selectedAgentId.value
-    if (!agentId) return
+    if (!selectedModel.value) return
+    const agent = selectedAgent.value
+    const systemPrompt = agent?.systemPrompt || DEFAULT_SYSTEM_PROMPT
 
     // 首次发送时生成标题
     let conv = activeConversation.value
@@ -158,31 +186,33 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: Date.now()
     }
     conv.messages.push(userMsg, assistantMsg)
+    // 响应式代理引用：后续更新一律通过它，确保 UI 实时刷新
+    const liveMsg = conv.messages[conv.messages.length - 1]
     await persistConversation(conv)
 
     try {
-      const response = await runtimeExecute({
-        agentId,
-        conversationId: conv.id,
-        userInput: input,
-        source: 'WEB',
-        userId: 'admin'
-      })
-      const data = response.data.data
-      assistantMsg.content =
-        typeof data?.data === 'string' && data.data ? data.data : ''
-      assistantMsg.report = assistantMsg.content
-      assistantMsg.steps = data?.plan?.steps || []
-      assistantMsg.success = data?.success
-      assistantMsg.errorMessage = data?.errorMessage
-      assistantMsg.status = data?.success ? 'done' : 'error'
-      if (!assistantMsg.content && assistantMsg.errorMessage) {
-        assistantMsg.content = assistantMsg.errorMessage
+      const result = await streamChat(
+        { userInput: input, systemPrompt, model: selectedModel.value?.name },
+        (chunk) => {
+          liveMsg.content += chunk
+        }
+      )
+
+      liveMsg.success = result.ok
+      if (result.ok) {
+        liveMsg.report = liveMsg.content
+        liveMsg.status = 'done'
+      } else {
+        liveMsg.status = 'error'
+        liveMsg.errorMessage = result.error
+        if (!liveMsg.content) {
+          liveMsg.content = result.error || '执行失败'
+        }
       }
     } catch {
-      assistantMsg.content = '执行请求失败，请确认后端已启动'
-      assistantMsg.success = false
-      assistantMsg.status = 'error'
+      liveMsg.content = '执行请求失败，请确认后端已启动'
+      liveMsg.success = false
+      liveMsg.status = 'error'
     }
 
     conv.updatedAt = Date.now()
@@ -220,6 +250,8 @@ export const useChatStore = defineStore('chat', () => {
     activeId,
     agents,
     selectedAgentId,
+    llmModels,
+    selectedModel,
     theme,
     backendOnline,
     activeConversation,
@@ -229,6 +261,8 @@ export const useChatStore = defineStore('chat', () => {
     filteredConversations,
     init,
     loadAgents,
+    loadLlmModels,
+    refreshIfNeeded,
     newConversation,
     switchConversation,
     renameConversation,
