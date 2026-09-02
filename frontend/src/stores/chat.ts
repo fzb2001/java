@@ -192,7 +192,12 @@ export const useChatStore = defineStore('chat', () => {
 
     try {
       const result = await streamChat(
-        { userInput: input, systemPrompt, model: selectedModel.value?.name },
+        {
+          userInput: input,
+          systemPrompt,
+          model: selectedModel.value?.name,
+          conversationId: conv.id
+        },
         (chunk) => {
           liveMsg.content += chunk
         }

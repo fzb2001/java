@@ -32,6 +32,8 @@ export interface StreamChatPayload {
   userInput: string
   systemPrompt?: string
   model?: string
+  /** 会话 ID：提供时启用多轮记忆 */
+  conversationId?: string
 }
 
 /**
