@@ -6,6 +6,8 @@ import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.agent.service.AgentService;
 import com.example.miniaagent.llm.LlmClient;
+import com.example.miniaagent.llm.LlmMessage;
+import com.example.miniaagent.memory.ConversationMemory;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
 import com.example.miniaagent.runtime.core.AgentRuntime;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
@@ -13,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -30,6 +33,7 @@ public class RuntimeController {
     private final AgentService agentService;
     private final AgentRuntime agentRuntime;
     private final LlmClient llmClient;
+    private final ConversationMemory memory;
 
     /**
      * 执行 Agent
@@ -78,7 +82,10 @@ public class RuntimeController {
     }
 
     /**
-     * 直接对话模式：调用大模型，将回复写入 RuntimeResult.data
+     * 直接对话模式：调用大模型，将回复写入 RuntimeResult.data。
+     * <p>
+     * 已接入会话记忆（ConversationMemory）：
+     * addUserMessage → getMessages → 转换 LlmMessage → LLM → addAssistantMessage。
      */
     private RuntimeResult chatWithLlm(Agent agent, AgentContext context) {
         long start = System.currentTimeMillis();
@@ -89,8 +96,24 @@ public class RuntimeController {
         result.setTraceId(context.getTraceId());
         result.setModelName(llmClient.getModelName());
 
+        String conversationId = context.getConversationId();
+        String userInput = context.getUserInput();
+
         try {
-            String reply = llmClient.chat(agent.getSystemPrompt(), context.getUserInput());
+            // 1. 用户消息写入记忆
+            memory.addUserMessage(conversationId, userInput);
+
+            // 2. 读取完整对话历史（含刚写入的用户消息），组装 LlmMessage（系统提示词 + 历史）
+            List<LlmMessage> llmMessages = LlmMessage.fromMessages(
+                    agent.getSystemPrompt(), memory.getMessages(conversationId));
+
+            // 3. 调用 LLM（默认模型）
+            log.info("Memory[{}] sending {} messages", conversationId, llmMessages.size());
+            String reply = llmClient.chat(llmMessages);
+
+            // 4. 助手回复写入记忆
+            memory.addAssistantMessage(conversationId, reply);
+
             result.setSuccess(true);
             result.setMessage("Execution completed successfully");
             result.setData(reply);

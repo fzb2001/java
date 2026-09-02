@@ -16,4 +16,7 @@ public class LlmChatRequest {
 
     /** 模型标识（可选，对应 mini-agent.llm.models 中的 name），为空使用默认模型 */
     private String model;
+
+    /** 会话 ID（可选）。提供时启用多轮记忆，同一会话的历史对话会被 LLM 感知 */
+    private String conversationId;
 }

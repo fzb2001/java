@@ -3,8 +3,11 @@ package com.example.miniaagent.llm.api.controller;
 import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.response.R;
 import com.example.miniaagent.llm.LlmClient;
+import com.example.miniaagent.llm.LlmMessage;
 import com.example.miniaagent.llm.LlmModelInfo;
 import com.example.miniaagent.llm.api.dto.LlmChatRequest;
+import com.example.miniaagent.memory.ConversationMemory;
+import com.example.miniaagent.memory.Message;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.task.TaskExecutor;
@@ -39,6 +42,7 @@ public class LlmController {
 
     private final LlmClient llmClient;
     private final TaskExecutor taskExecutor;
+    private final ConversationMemory memory;
 
     /**
      * 列出当前可用的模型（供前端模型选择器使用）
@@ -51,7 +55,8 @@ public class LlmController {
     }
 
     /**
-     * 对话接口：用户输入 -> 大模型 -> 回复文本
+     * 对话接口：用户输入 -> 大模型 -> 回复文本。
+     * 提供 conversationId 时启用多轮记忆（同一会话历史被 LLM 感知）。
      *
      * @param request 对话请求
      * @return 包含回复文本的响应
@@ -65,7 +70,22 @@ public class LlmController {
             return R.error("LLM 未配置：请在 application.yml 的 mini-agent.llm.models 中配置");
         }
 
-        String reply = llmClient.chat(request.getModel(), request.getSystemPrompt(), request.getUserInput());
+        String conversationId = request.getConversationId();
+        boolean withMemory = conversationId != null && !conversationId.isBlank();
+
+        List<LlmMessage> messages;
+        if (withMemory) {
+            memory.addUserMessage(conversationId, request.getUserInput());
+            messages = LlmMessage.fromMessages(request.getSystemPrompt(), memory.getMessages(conversationId));
+        } else {
+            messages = LlmMessage.fromMessages(request.getSystemPrompt(),
+                    List.of(new Message("user", request.getUserInput())));
+        }
+
+        String reply = llmClient.chat(request.getModel(), messages);
+        if (withMemory) {
+            memory.addAssistantMessage(conversationId, reply);
+        }
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("reply", reply);
@@ -75,6 +95,7 @@ public class LlmController {
 
     /**
      * 流式对话接口：以 SSE 形式实时返回模型回复片段。
+     * 提供 conversationId 时启用多轮记忆。
      * <p>
      * 每个内容片段作为一个 {@code data: <片段>} 事件下发，结束时发送 {@code data: [DONE]}。
      *
@@ -90,10 +111,24 @@ public class LlmController {
             throw new BusinessException("LLM 未配置：请在 application.yml 的 mini-agent.llm.models 中配置");
         }
 
+        String conversationId = request.getConversationId();
+        boolean withMemory = conversationId != null && !conversationId.isBlank();
+
+        List<LlmMessage> messages;
+        if (withMemory) {
+            memory.addUserMessage(conversationId, request.getUserInput());
+            messages = LlmMessage.fromMessages(request.getSystemPrompt(), memory.getMessages(conversationId));
+        } else {
+            messages = LlmMessage.fromMessages(request.getSystemPrompt(),
+                    List.of(new Message("user", request.getUserInput())));
+        }
+
+        StringBuilder reply = new StringBuilder();
         SseEmitter emitter = new SseEmitter(180_000L);
         taskExecutor.execute(() -> {
             try {
-                llmClient.stream(request.getModel(), request.getSystemPrompt(), request.getUserInput(), chunk -> {
+                llmClient.stream(request.getModel(), messages, chunk -> {
+                    reply.append(chunk);
                     try {
                         emitter.send(SseEmitter.event().data(chunk));
                     } catch (Exception e) {
@@ -101,6 +136,9 @@ public class LlmController {
                     }
                 });
                 emitter.send(SseEmitter.event().data("[DONE]"));
+                if (withMemory) {
+                    memory.addAssistantMessage(conversationId, reply.toString());
+                }
                 emitter.complete();
             } catch (Exception e) {
                 log.error("LLM stream failed", e);
