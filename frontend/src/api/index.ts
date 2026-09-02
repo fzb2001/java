@@ -6,6 +6,8 @@ const instance = axios.create({
   timeout: 60000
 })
 
+export { instance }
+
 // 系统
 export const ping = () => instance.get('/system/ping')
 

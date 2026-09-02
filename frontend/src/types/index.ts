@@ -79,14 +79,32 @@ export interface ChatMessage {
   createdAt: number
 }
 
-/** 聊天会话 */
+/** 聊天会话（摘要，不含消息；消息单独查询） */
 export interface ChatConversation {
   id: string
   title: string
-  agentId: number
-  messages: ChatMessage[]
   createdAt: number
   updatedAt: number
+}
+
+/** 后端 conversation 表记录 */
+export interface ConversationRecord {
+  id: number
+  conversationId: string
+  userId?: number | null
+  agentId?: number | null
+  title?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 后端 message 表记录 */
+export interface MessageRecord {
+  id: number
+  conversationId: string
+  role: string
+  content: string
+  createdAt: string
 }
 
 /** 大模型信息（后端 mini-agent.llm.models 中的可用模型） */

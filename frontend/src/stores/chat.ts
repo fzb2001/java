@@ -1,6 +1,13 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Agent, ChatConversation, ChatMessage, LlmModelInfo } from '@/types'
+import type {
+  Agent,
+  ChatConversation,
+  ChatMessage,
+  ConversationRecord,
+  LlmModelInfo,
+  MessageRecord
+} from '@/types'
 import { listAgents, listLlmModels, ping, streamChat } from '@/api'
 import * as chatApi from '@/api/chat'
 
@@ -15,15 +22,38 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
 
-/** 会话标题自动生成：取首条用户输入前 20 字 */
+/** 会话标题自动生成：取首条用户输入前 20 字（仅本地预览，后端落库时也自动生成标题） */
 function autoTitle(text: string): string {
   const trimmed = text.trim()
   return trimmed.length > 20 ? trimmed.slice(0, 20) + '…' : trimmed || '新对话'
 }
 
+/** 后端 conversation 记录 → 前端会话摘要 */
+function toConversation(r: ConversationRecord): ChatConversation {
+  return {
+    id: r.conversationId,
+    title: r.title || '新对话',
+    createdAt: new Date(r.createdAt).getTime(),
+    updatedAt: new Date(r.updatedAt).getTime()
+  }
+}
+
+/** 后端 message 记录 → 前端消息 */
+function toMessage(r: MessageRecord): ChatMessage {
+  return {
+    id: r.id ? String(r.id) : generateId(),
+    role: r.role === 'assistant' ? 'assistant' : 'user',
+    content: r.content,
+    status: 'done',
+    createdAt: new Date(r.createdAt).getTime()
+  }
+}
+
 export const useChatStore = defineStore('chat', () => {
   const conversations = ref<ChatConversation[]>([])
   const activeId = ref<string | null>(null)
+  /** 当前会话的消息（来自后端数据库） */
+  const messages = ref<ChatMessage[]>([])
   const agents = ref<Agent[]>([])
   const selectedAgentId = ref<number | null>(null)
   const llmModels = ref<LlmModelInfo[]>([])
@@ -35,8 +65,6 @@ export const useChatStore = defineStore('chat', () => {
     if (!activeId.value) return null
     return conversations.value.find((c) => c.id === activeId.value) || null
   })
-
-  const messages = computed<ChatMessage[]>(() => activeConversation.value?.messages || [])
 
   const selectedAgent = computed<Agent | null>(() => {
     const id = selectedAgentId.value
@@ -67,11 +95,30 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  /** 从后端加载会话列表；若当前无激活会话则激活最近一个并加载其消息 */
   async function loadConversations(): Promise<void> {
-    conversations.value = await chatApi.listConversations()
-    // 默认激活最近一次会话（若有）
-    if (conversations.value.length > 0 && !activeId.value) {
-      activeId.value = conversations.value[0].id
+    try {
+      const response = await chatApi.listConversations()
+      conversations.value = (response.data.data || []).map(toConversation)
+      if (conversations.value.length > 0 && !activeId.value) {
+        activeId.value = conversations.value[0].id
+        await loadMessages(activeId.value)
+      } else if (conversations.value.length === 0) {
+        activeId.value = null
+        messages.value = []
+      }
+    } catch {
+      conversations.value = []
+    }
+  }
+
+  /** 加载指定会话的消息 */
+  async function loadMessages(id: string): Promise<void> {
+    try {
+      const response = await chatApi.getConversationMessages(id)
+      messages.value = (response.data.data || []).map(toMessage)
+    } catch {
+      messages.value = []
     }
   }
 
@@ -103,51 +150,55 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  /** 新建空会话并设为激活 */
+  /** 新建空会话并设为激活（本地占位，首次发送消息后由后端落库） */
   function newConversation(): string {
     const id = generateId()
     const conv: ChatConversation = {
       id,
       title: '新对话',
-      agentId: selectedAgentId.value || 0,
-      messages: [],
       createdAt: Date.now(),
       updatedAt: Date.now()
     }
     conversations.value.unshift(conv)
     activeId.value = id
-    void persistConversation(conv)
+    messages.value = []
     return id
   }
 
-  function switchConversation(id: string): void {
+  async function switchConversation(id: string): Promise<void> {
     activeId.value = id
+    await loadMessages(id)
   }
 
   async function renameConversation(id: string, title: string): Promise<void> {
     const conv = conversations.value.find((c) => c.id === id)
-    if (!conv) return
-    conv.title = title.trim() || conv.title
-    conv.updatedAt = Date.now()
-    await persistConversation(conv)
+    const trimmed = title.trim()
+    if (!conv || !trimmed) return
+    try {
+      await chatApi.renameConversation(id, trimmed)
+      conv.title = trimmed
+    } catch {
+      /* 重命名失败忽略 */
+    }
   }
 
   async function deleteConversation(id: string): Promise<void> {
     conversations.value = conversations.value.filter((c) => c.id !== id)
     if (activeId.value === id) {
       activeId.value = conversations.value[0]?.id ?? null
+      if (activeId.value) {
+        await loadMessages(activeId.value)
+      } else {
+        messages.value = []
+      }
     }
     await chatApi.deleteConversation(id)
-  }
-
-  async function persistConversation(conv: ChatConversation): Promise<void> {
-    await chatApi.saveConversation(conv)
   }
 
   /**
    * 发送消息并执行（流式输出）。
    * 用户消息入列 -> SSE 流式接收模型回复 -> 逐段更新 assistant 消息。
-   * 不依赖 Agent：未选择 Agent 时使用默认系统提示词，仅需选择模型即可对话。
+   * 消息由后端持久化到 MySQL，发送完成后刷新会话列表。
    * 注意：消息对象 push 进响应式数组后，后续更新必须通过响应式代理（liveMsg）修改，
    * 直接改原始对象不会触发 Vue 重新渲染（会卡在"正在执行"）。
    */
@@ -158,7 +209,7 @@ export const useChatStore = defineStore('chat', () => {
     const agent = selectedAgent.value
     const systemPrompt = agent?.systemPrompt || DEFAULT_SYSTEM_PROMPT
 
-    // 首次发送时生成标题
+    // 首次发送时创建会话
     let conv = activeConversation.value
     if (!conv) {
       newConversation()
@@ -185,10 +236,9 @@ export const useChatStore = defineStore('chat', () => {
       status: 'pending',
       createdAt: Date.now()
     }
-    conv.messages.push(userMsg, assistantMsg)
+    messages.value.push(userMsg, assistantMsg)
     // 响应式代理引用：后续更新一律通过它，确保 UI 实时刷新
-    const liveMsg = conv.messages[conv.messages.length - 1]
-    await persistConversation(conv)
+    const liveMsg = messages.value[messages.value.length - 1]
 
     try {
       const result = await streamChat(
@@ -220,8 +270,9 @@ export const useChatStore = defineStore('chat', () => {
       liveMsg.status = 'error'
     }
 
-    conv.updatedAt = Date.now()
-    await persistConversation(conv)
+    // 刷新会话列表（标题/时间已由后端持久化）
+    await loadConversations()
+    activeId.value = conv.id
   }
 
   // ---- 主题 ----
@@ -267,6 +318,8 @@ export const useChatStore = defineStore('chat', () => {
     init,
     loadAgents,
     loadLlmModels,
+    loadConversations,
+    loadMessages,
     refreshIfNeeded,
     newConversation,
     switchConversation,
