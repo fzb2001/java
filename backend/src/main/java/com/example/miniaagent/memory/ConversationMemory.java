@@ -1,34 +1,15 @@
 package com.example.miniaagent.memory;
 
-import org.springframework.stereotype.Component;
-
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 会话记忆（V1 内存实现）
+ * 会话记忆接口（V2）
  * <p>
- * 目标：让同一个 conversationId 的多轮对话能够被 LLM 感知。
- * <p>
- * 数据结构：
- * <pre>
- * conversationId ──→ List&lt;Message&gt;
- *   1001 ──→ [user 我叫张三, assistant 你好张三, ...]
- *   1002 ──→ [user 我叫李四, assistant 你好李四]
- * </pre>
- * 不同 conversationId 的记忆完全隔离。
- * <p>
- * 当前仅提供 V1 四个核心方法，不做 Redis / MySQL / 向量 / RAG / 长期记忆。
+ * Memory 只关心"保存消息 / 查询消息 / 创建会话 / 清空会话"，不关心底层存储。
+ * 当前实现基于 MySQL（DatabaseConversationMemory），未来可替换为 Redis 等实现，
+ * 上层（Controller）无需改动。
  */
-@Component
-public class ConversationMemory {
-
-    /**
-     * 会话索引 → 消息列表
-     */
-    private final Map<String, List<Message>> conversations = new ConcurrentHashMap<>();
+public interface ConversationMemory {
 
     /**
      * 追加一条用户消息
@@ -36,9 +17,7 @@ public class ConversationMemory {
      * @param conversationId 会话 ID
      * @param content        消息内容
      */
-    public void addUserMessage(String conversationId, String content) {
-        getOrCreateMessages(conversationId).add(new Message("user", content));
-    }
+    void addUserMessage(String conversationId, String content);
 
     /**
      * 追加一条助手消息
@@ -46,33 +25,35 @@ public class ConversationMemory {
      * @param conversationId 会话 ID
      * @param content        消息内容
      */
-    public void addAssistantMessage(String conversationId, String content) {
-        getOrCreateMessages(conversationId).add(new Message("assistant", content));
-    }
+    void addAssistantMessage(String conversationId, String content);
 
     /**
-     * 获取指定会话的完整消息列表（无则返回空列表）
+     * 获取指定会话的完整消息列表（按时间顺序）
      *
      * @param conversationId 会话 ID
      * @return 消息列表
      */
-    public List<Message> getMessages(String conversationId) {
-        return getOrCreateMessages(conversationId);
-    }
+    List<Message> getMessages(String conversationId);
 
     /**
-     * 清空指定会话的记忆
+     * 列出全部会话（按更新时间倒序），供前端历史列表展示
+     *
+     * @return 会话列表
+     */
+    List<Conversation> listConversations();
+
+    /**
+     * 重命名会话
+     *
+     * @param conversationId 会话 ID
+     * @param title          新标题
+     */
+    void rename(String conversationId, String title);
+
+    /**
+     * 清空指定会话（含消息与会话记录）
      *
      * @param conversationId 会话 ID
      */
-    public void clear(String conversationId) {
-        conversations.remove(conversationId);
-    }
-
-    /**
-     * 获取会话消息列表，不存在时创建（ConcurrentHashMap.computeIfAbsent 原子操作）
-     */
-    private List<Message> getOrCreateMessages(String conversationId) {
-        return conversations.computeIfAbsent(conversationId, key -> new ArrayList<>());
-    }
+    void clear(String conversationId);
 }

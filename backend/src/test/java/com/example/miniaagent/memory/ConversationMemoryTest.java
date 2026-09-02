@@ -1,69 +1,104 @@
 package com.example.miniaagent.memory;
 
+import com.example.miniaagent.memory.infrastructure.mapper.ConversationMapper;
+import com.example.miniaagent.memory.infrastructure.mapper.MessageMapper;
+import com.example.miniaagent.memory.infrastructure.repository.DatabaseConversationMemory;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * ConversationMemory 单元测试
+ * DatabaseConversationMemory 单元测试（Mockito 模拟 Mapper）
  * <p>
  * 覆盖：
- * 1. 消息按 user/assistant 顺序追加
- * 2. 不同 conversationId 记忆完全隔离
- * 3. 不存在的会话返回空列表
- * 4. clear 清空指定会话
+ * 1. 用户/助手消息按角色落库
+ * 2. 会话不存在时自动创建（首次）
+ * 3. 会话已存在时不重复创建
+ * 4. getMessages 按会话查询
+ * 5. clear 删除消息与会话
  */
 class ConversationMemoryTest {
 
-    private final ConversationMemory memory = new ConversationMemory();
+    private ConversationMapper conversationMapper;
+    private MessageMapper messageMapper;
+    private DatabaseConversationMemory memory;
 
-    @Test
-    void addMessages_keepsOrder() {
-        memory.addUserMessage("1001", "我叫张三");
-        memory.addAssistantMessage("1001", "你好张三");
-        memory.addUserMessage("1001", "我叫什么？");
-
-        List<Message> messages = memory.getMessages("1001");
-        assertEquals(3, messages.size());
-        assertEquals("user", messages.get(0).getRole());
-        assertEquals("我叫张三", messages.get(0).getContent());
-        assertEquals("assistant", messages.get(1).getRole());
-        assertEquals("你好张三", messages.get(1).getContent());
-        assertEquals("user", messages.get(2).getRole());
-        assertEquals("我叫什么？", messages.get(2).getContent());
+    @BeforeEach
+    void setUp() {
+        conversationMapper = mock(ConversationMapper.class);
+        messageMapper = mock(MessageMapper.class);
+        memory = new DatabaseConversationMemory(conversationMapper, messageMapper);
     }
 
     @Test
-    void conversations_areIsolated() {
-        memory.addUserMessage("1001", "我叫张三");
-        memory.addAssistantMessage("1001", "你好张三");
-        memory.addUserMessage("1002", "我叫李四");
+    void addUserMessage_createsConversationAndInsertsUserMessage() {
+        when(conversationMapper.selectCount(any())).thenReturn(0L);
 
-        List<Message> conv1 = memory.getMessages("1001");
-        List<Message> conv2 = memory.getMessages("1002");
+        memory.addUserMessage("c1001", "我叫张三");
 
-        // 1002 不知道张三是谁（记忆隔离）
-        assertEquals(1, conv2.size());
-        assertEquals("我叫李四", conv2.get(0).getContent());
-        assertTrue(conv1.stream().noneMatch(m -> "我叫李四".equals(m.getContent())));
+        // 会话创建
+        ArgumentCaptor<Conversation> convCaptor = ArgumentCaptor.forClass(Conversation.class);
+        verify(conversationMapper).insert(convCaptor.capture());
+        assertEquals("c1001", convCaptor.getValue().getConversationId());
+        assertEquals("我叫张三", convCaptor.getValue().getTitle());
+
+        // 消息落库（role=user）
+        ArgumentCaptor<Message> msgCaptor = ArgumentCaptor.forClass(Message.class);
+        verify(messageMapper).insert(msgCaptor.capture());
+        assertEquals("c1001", msgCaptor.getValue().getConversationId());
+        assertEquals("user", msgCaptor.getValue().getRole());
+        assertEquals("我叫张三", msgCaptor.getValue().getContent());
+    }
+
+    @Test
+    void addAssistantMessage_doesNotRecreateExistingConversation() {
+        when(conversationMapper.selectCount(any())).thenReturn(1L);
+
+        memory.addAssistantMessage("c1001", "你好张三");
+
+        verify(conversationMapper, never()).insert(any());
+
+        ArgumentCaptor<Message> msgCaptor = ArgumentCaptor.forClass(Message.class);
+        verify(messageMapper).insert(msgCaptor.capture());
+        assertEquals("assistant", msgCaptor.getValue().getRole());
+        assertEquals("你好张三", msgCaptor.getValue().getContent());
+    }
+
+    @Test
+    void getMessages_queriesByConversationId() {
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                new Message(1L, "c1001", "user", "我叫张三", null),
+                new Message(2L, "c1001", "assistant", "你好张三", null)
+        ));
+
+        List<Message> messages = memory.getMessages("c1001");
+
+        assertEquals(2, messages.size());
+        assertEquals("user", messages.get(0).getRole());
+        assertEquals("我叫张三", messages.get(0).getContent());
     }
 
     @Test
     void getMessages_returnsEmptyForUnknownConversation() {
+        when(messageMapper.selectList(any())).thenReturn(List.of());
         assertTrue(memory.getMessages("no-such-id").isEmpty());
     }
 
     @Test
-    void clear_removesOnlySpecifiedConversation() {
-        memory.addUserMessage("1001", "我叫张三");
-        memory.addUserMessage("1002", "我叫李四");
+    void clear_deletesMessagesAndConversation() {
+        memory.clear("c1001");
 
-        memory.clear("1001");
-
-        assertTrue(memory.getMessages("1001").isEmpty());
-        assertEquals(1, memory.getMessages("1002").size());
+        verify(messageMapper).delete(any());
+        verify(conversationMapper).delete(any());
     }
 }
