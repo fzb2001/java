@@ -5,6 +5,7 @@ import com.example.miniaagent.common.enums.State;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.agent.service.AgentService;
+import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
 import com.example.miniaagent.runtime.core.AgentRuntime;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
@@ -28,11 +29,16 @@ public class RuntimeController {
 
     private final AgentService agentService;
     private final AgentRuntime agentRuntime;
+    private final LlmClient llmClient;
 
     /**
      * 执行 Agent
      * <p>
      * 统一入口，不包含业务逻辑。
+     * <p>
+     * 直接对话模式：当 LLM 已配置（apiKey + model）时，用户输入直接发送给大模型，
+     * 模型回复作为最终结果返回（systemPrompt 使用 Agent 配置的系统提示词）。
+     * 未配置 LLM 时自动降级为原有的模拟工具流程，保证系统始终可用。
      *
      * @param request 执行请求
      * @return 执行结果
@@ -58,9 +64,47 @@ public class RuntimeController {
         context.setTraceId(UUID.randomUUID().toString());
         context.setSource(request.getSource() != null ? request.getSource() : "API");
 
-        RuntimeResult result = agentRuntime.execute(agent, context);
+        RuntimeResult result;
+        if (llmClient.isConfigured()) {
+            // 直接对话模式：用户输入 -> 大模型 -> 回复
+            result = chatWithLlm(agent, context);
+        } else {
+            // 降级：原有模拟工具流程
+            log.warn("LLM 未配置（mini-agent.llm.api-key/model），使用模拟工具流程执行");
+            result = agentRuntime.execute(agent, context);
+        }
 
         return R.success(result);
+    }
+
+    /**
+     * 直接对话模式：调用大模型，将回复写入 RuntimeResult.data
+     */
+    private RuntimeResult chatWithLlm(Agent agent, AgentContext context) {
+        long start = System.currentTimeMillis();
+        RuntimeResult result = new RuntimeResult();
+        result.setAgentId(agent.getId());
+        result.setConversationId(context.getConversationId());
+        result.setStartTime(start);
+        result.setTraceId(context.getTraceId());
+        result.setModelName(llmClient.getModelName());
+
+        try {
+            String reply = llmClient.chat(agent.getSystemPrompt(), context.getUserInput());
+            result.setSuccess(true);
+            result.setMessage("Execution completed successfully");
+            result.setData(reply);
+        } catch (Exception e) {
+            log.error("LLM chat failed", e);
+            result.setSuccess(false);
+            result.setMessage("LLM 调用失败: " + e.getMessage());
+            result.setErrorMessage(e.getMessage());
+        }
+
+        long end = System.currentTimeMillis();
+        result.setEndTime(end);
+        result.setDuration(end - start);
+        return result;
     }
 
     /**
