@@ -54,3 +54,13 @@ mini-agent:
         api-key: ${BIGMODEL_API_KEY:}
         model: GLM-4.6V
         temperature: 0.7
+
+# Conversation Summary 模块配置
+memory:
+  summary:
+    enabled: true
+    trigger-rounds: 10
+
+# ContextWindow 模块配置
+context:
+  max-history-messages: 20

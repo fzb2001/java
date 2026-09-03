@@ -66,6 +66,49 @@ public class DatabaseConversationMemory implements ConversationMemory {
     }
 
     @Override
+    public Conversation getConversation(String conversationId) {
+        return conversationMapper.selectOne(new LambdaQueryWrapper<Conversation>()
+                .eq(Conversation::getConversationId, conversationId));
+    }
+
+    @Override
+    public List<Message> getMessagesAfter(String conversationId, Long afterId) {
+        LambdaQueryWrapper<Message> wrapper = new LambdaQueryWrapper<Message>()
+                .eq(Message::getConversationId, conversationId)
+                .orderByAsc(Message::getId);
+        if (afterId != null) {
+            wrapper.gt(Message::getId, afterId);
+        }
+        return messageMapper.selectList(wrapper);
+    }
+
+    @Override
+    public long countMessagesAfter(String conversationId, Long afterId) {
+        LambdaQueryWrapper<Message> wrapper = new LambdaQueryWrapper<Message>()
+                .eq(Message::getConversationId, conversationId);
+        if (afterId != null) {
+            wrapper.gt(Message::getId, afterId);
+        }
+        Long count = messageMapper.selectCount(wrapper);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public List<Message> getRecentMessages(String conversationId, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        // 数据库直接 LIMIT：倒序取最近 limit 条
+        List<Message> recent = messageMapper.selectList(new LambdaQueryWrapper<Message>()
+                .eq(Message::getConversationId, conversationId)
+                .orderByDesc(Message::getId)
+                .last("LIMIT " + limit));
+        // 恢复为时间正序后再交给上层
+        java.util.Collections.reverse(recent);
+        return recent;
+    }
+
+    @Override
     public void rename(String conversationId, String title) {
         if (title == null || title.isBlank()) {
             return;
@@ -76,6 +119,20 @@ public class DatabaseConversationMemory implements ConversationMemory {
         conversationMapper.update(update, new LambdaUpdateWrapper<Conversation>()
                 .eq(Conversation::getConversationId, conversationId));
         log.debug("Renamed conversation {} to {}", conversationId, title);
+    }
+
+    @Override
+    public void updateSummary(String conversationId, String summary, Long summaryMessageId) {
+        if (summary == null && summaryMessageId == null) {
+            return;
+        }
+        Conversation update = new Conversation();
+        update.setSummary(summary);
+        update.setSummaryMessageId(summaryMessageId);
+        update.setUpdatedAt(LocalDateTime.now());
+        conversationMapper.update(update, new LambdaUpdateWrapper<Conversation>()
+                .eq(Conversation::getConversationId, conversationId));
+        log.debug("Updated summary for conversation {} (summaryMessageId={})", conversationId, summaryMessageId);
     }
 
     @Override

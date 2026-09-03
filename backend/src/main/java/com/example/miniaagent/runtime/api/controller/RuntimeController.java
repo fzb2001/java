@@ -5,9 +5,13 @@ import com.example.miniaagent.common.enums.State;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.agent.service.AgentService;
+import com.example.miniaagent.context.ContextWindow;
+import com.example.miniaagent.context.ContextWindowRequest;
+import com.example.miniaagent.context.ContextWindowResult;
 import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.llm.LlmMessage;
 import com.example.miniaagent.memory.ConversationMemory;
+import com.example.miniaagent.memory.SummaryService;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
 import com.example.miniaagent.runtime.core.AgentRuntime;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
@@ -34,6 +38,8 @@ public class RuntimeController {
     private final AgentRuntime agentRuntime;
     private final LlmClient llmClient;
     private final ConversationMemory memory;
+    private final SummaryService summaryService;
+    private final ContextWindow contextWindow;
 
     /**
      * 执行 Agent
@@ -100,12 +106,16 @@ public class RuntimeController {
         String userInput = context.getUserInput();
 
         try {
+            // 0. 构建上下文：System Prompt → Summary → 最近历史 → 当前输入
+            ContextWindowResult ctx = contextWindow.build(
+                    new ContextWindowRequest(conversationId, agent.getSystemPrompt(), userInput));
+
             // 1. 用户消息写入记忆
             memory.addUserMessage(conversationId, userInput);
 
-            // 2. 读取完整对话历史（含刚写入的用户消息），组装 LlmMessage（系统提示词 + 历史）
-            List<LlmMessage> llmMessages = LlmMessage.fromMessages(
-                    agent.getSystemPrompt(), memory.getMessages(conversationId));
+            // 2. 组装 LlmMessage（按 ContextWindow 顺序）
+            List<LlmMessage> llmMessages = LlmMessage.fromContext(
+                    ctx.systemPrompt(), ctx.conversationSummary(), ctx.historyMessages(), ctx.currentUserInput());
 
             // 3. 调用 LLM（默认模型）
             log.info("Memory[{}] sending {} messages", conversationId, llmMessages.size());
@@ -113,6 +123,8 @@ public class RuntimeController {
 
             // 4. 助手回复写入记忆
             memory.addAssistantMessage(conversationId, reply);
+            // 异步触发增量摘要（不阻塞本次对话）
+            summaryService.maybeTrigger(conversationId);
 
             result.setSuccess(true);
             result.setMessage("Execution completed successfully");

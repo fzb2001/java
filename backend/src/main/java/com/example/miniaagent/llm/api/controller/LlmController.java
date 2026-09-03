@@ -2,12 +2,15 @@ package com.example.miniaagent.llm.api.controller;
 
 import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.response.R;
+import com.example.miniaagent.context.ContextWindow;
+import com.example.miniaagent.context.ContextWindowRequest;
+import com.example.miniaagent.context.ContextWindowResult;
 import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.llm.LlmMessage;
 import com.example.miniaagent.llm.LlmModelInfo;
 import com.example.miniaagent.llm.api.dto.LlmChatRequest;
 import com.example.miniaagent.memory.ConversationMemory;
-import com.example.miniaagent.memory.Message;
+import com.example.miniaagent.memory.SummaryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.task.TaskExecutor;
@@ -43,6 +46,8 @@ public class LlmController {
     private final LlmClient llmClient;
     private final TaskExecutor taskExecutor;
     private final ConversationMemory memory;
+    private final SummaryService summaryService;
+    private final ContextWindow contextWindow;
 
     /**
      * 列出当前可用的模型（供前端模型选择器使用）
@@ -72,19 +77,24 @@ public class LlmController {
 
         String conversationId = request.getConversationId();
         boolean withMemory = conversationId != null && !conversationId.isBlank();
+        String userInput = request.getUserInput();
 
-        List<LlmMessage> messages;
+        // 构建上下文：System Prompt → Summary → 最近历史 → 当前输入
+        ContextWindowResult ctx = contextWindow.build(
+                new ContextWindowRequest(conversationId, request.getSystemPrompt(), userInput));
+
         if (withMemory) {
-            memory.addUserMessage(conversationId, request.getUserInput());
-            messages = LlmMessage.fromMessages(request.getSystemPrompt(), memory.getMessages(conversationId));
-        } else {
-            messages = LlmMessage.fromMessages(request.getSystemPrompt(),
-                    List.of(new Message("user", request.getUserInput())));
+            memory.addUserMessage(conversationId, userInput);
         }
+
+        List<LlmMessage> messages = LlmMessage.fromContext(
+                ctx.systemPrompt(), ctx.conversationSummary(), ctx.historyMessages(), ctx.currentUserInput());
 
         String reply = llmClient.chat(request.getModel(), messages);
         if (withMemory) {
             memory.addAssistantMessage(conversationId, reply);
+            // 异步触发增量摘要（不阻塞本次对话）
+            summaryService.maybeTrigger(conversationId);
         }
 
         Map<String, Object> data = new LinkedHashMap<>();
@@ -113,15 +123,18 @@ public class LlmController {
 
         String conversationId = request.getConversationId();
         boolean withMemory = conversationId != null && !conversationId.isBlank();
+        String userInput = request.getUserInput();
 
-        List<LlmMessage> messages;
+        // 构建上下文：System Prompt → Summary → 最近历史 → 当前输入
+        ContextWindowResult ctx = contextWindow.build(
+                new ContextWindowRequest(conversationId, request.getSystemPrompt(), userInput));
+
         if (withMemory) {
-            memory.addUserMessage(conversationId, request.getUserInput());
-            messages = LlmMessage.fromMessages(request.getSystemPrompt(), memory.getMessages(conversationId));
-        } else {
-            messages = LlmMessage.fromMessages(request.getSystemPrompt(),
-                    List.of(new Message("user", request.getUserInput())));
+            memory.addUserMessage(conversationId, userInput);
         }
+
+        List<LlmMessage> messages = LlmMessage.fromContext(
+                ctx.systemPrompt(), ctx.conversationSummary(), ctx.historyMessages(), ctx.currentUserInput());
 
         StringBuilder reply = new StringBuilder();
         SseEmitter emitter = new SseEmitter(180_000L);
@@ -138,6 +151,8 @@ public class LlmController {
                 emitter.send(SseEmitter.event().data("[DONE]"));
                 if (withMemory) {
                     memory.addAssistantMessage(conversationId, reply.toString());
+                    // 异步触发增量摘要（不阻塞本次对话）
+                    summaryService.maybeTrigger(conversationId);
                 }
                 emitter.complete();
             } catch (Exception e) {

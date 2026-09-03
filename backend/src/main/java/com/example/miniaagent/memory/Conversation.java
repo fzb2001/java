@@ -40,6 +40,21 @@ public class Conversation {
     /** 会话标题 */
     private String title;
 
+    /**
+     * 会话持久记忆（摘要）
+     * <p>
+     * 用于保存当前对话的持久记忆，由 SummaryService 增量生成。
+     */
+    private String summary;
+
+    /**
+     * 摘要已覆盖到的最后一条消息 ID
+     * <p>
+     * 增量 Summary 的断点：只对 summaryMessageId 之后新增的消息做增量摘要。
+     */
+    @TableField("summary_message_id")
+    private Long summaryMessageId;
+
     /** 创建时间 */
     @TableField("created_at")
     private LocalDateTime createdAt;

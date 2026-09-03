@@ -101,4 +101,38 @@ class ConversationMemoryTest {
         verify(messageMapper).delete(any());
         verify(conversationMapper).delete(any());
     }
+
+    @Test
+    void updateSummary_updatesConversationSummary() {
+        memory.updateSummary("c1001", "用户叫张三，喜欢 Java", 10L);
+
+        ArgumentCaptor<Conversation> captor = ArgumentCaptor.forClass(Conversation.class);
+        verify(conversationMapper).update(captor.capture(), any());
+        assertEquals("用户叫张三，喜欢 Java", captor.getValue().getSummary());
+        assertEquals(10L, captor.getValue().getSummaryMessageId());
+    }
+
+    @Test
+    void getRecentMessages_reversesDescQueryToAscending() {
+        // 模拟数据库倒序返回（id 大的在前），用可变 List
+        when(messageMapper.selectList(any())).thenReturn(new java.util.ArrayList<>(List.of(
+                new Message(5L, "c1", "assistant", "第五", null),
+                new Message(4L, "c1", "user", "第四", null),
+                new Message(3L, "c1", "assistant", "第三", null)
+        )));
+
+        List<Message> recent = memory.getRecentMessages("c1", 3);
+
+        // 恢复为时间正序
+        assertEquals(3L, recent.get(0).getId());
+        assertEquals(4L, recent.get(1).getId());
+        assertEquals(5L, recent.get(2).getId());
+        verify(messageMapper).selectList(any());
+    }
+
+    @Test
+    void getRecentMessages_nonPositiveLimitReturnsEmpty() {
+        assertTrue(memory.getRecentMessages("c1", 0).isEmpty());
+        assertTrue(memory.getRecentMessages("c1", -1).isEmpty());
+    }
 }

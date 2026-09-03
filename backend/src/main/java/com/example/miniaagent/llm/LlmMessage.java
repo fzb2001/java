@@ -55,4 +55,34 @@ public class LlmMessage {
         }
         return list;
     }
+
+    /**
+     * 按 ContextWindow 规定顺序组装 LlmMessage：
+     * System Prompt → Conversation Summary → History Messages → Current User Input
+     *
+     * @param systemPrompt       系统提示词
+     * @param conversationSummary 会话长期记忆摘要（可为空）
+     * @param history            最近历史消息（时间正序）
+     * @param currentUserInput   当前用户输入
+     * @return LlmMessage 列表
+     */
+    public static List<LlmMessage> fromContext(String systemPrompt, String conversationSummary,
+                                               List<Message> history, String currentUserInput) {
+        List<LlmMessage> list = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            list.add(system(systemPrompt));
+        }
+        if (conversationSummary != null && !conversationSummary.isBlank()) {
+            list.add(system("以下是本次对话的长期记忆摘要，供回答时参考：\n" + conversationSummary));
+        }
+        if (history != null) {
+            for (Message m : history) {
+                list.add(new LlmMessage(m.getRole(), m.getContent()));
+            }
+        }
+        if (currentUserInput != null && !currentUserInput.isBlank()) {
+            list.add(user(currentUserInput));
+        }
+        return list;
+    }
 }

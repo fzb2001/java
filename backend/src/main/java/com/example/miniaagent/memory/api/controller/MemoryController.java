@@ -70,4 +70,17 @@ public class MemoryController {
         memory.rename(conversationId, body.get("title"));
         return R.success();
     }
+
+    /**
+     * 更新会话摘要（summary）
+     *
+     * @param conversationId 会话 ID
+     * @param body           { "summary": "摘要内容" }
+     * @return 空响应
+     */
+    @PutMapping("/conversations/{conversationId}/summary")
+    public R<Void> updateSummary(@PathVariable String conversationId, @RequestBody Map<String, String> body) {
+        memory.updateSummary(conversationId, body.get("summary"), null);
+        return R.success();
+    }
 }
