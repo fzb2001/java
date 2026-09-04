@@ -1,12 +1,14 @@
 package com.example.miniaagent.llm;
 
+import com.example.miniaagent.toolcalling.ToolDefinition;
+
 import java.util.List;
 import java.util.function.Consumer;
 
 /**
  * LLM 客户端接口
  * <p>
- * 抽象大语言模型的对话调用能力，支持多模型（多供应商），
+ * 抽象大语言模型的对话调用能力，支持多模型（多供应商）与 Tool Calling，
  * 当前实现为 OpenAI 兼容协议（OpenAiLlmClient），未来可扩展其它协议实现。
  */
 public interface LlmClient {
@@ -50,6 +52,27 @@ public interface LlmClient {
     String chat(String modelName, List<LlmMessage> messages);
 
     /**
+     * 非流式对话（带 Tool，使用默认模型）
+     *
+     * @param messages 消息列表
+     * @param tools    工具能力描述列表
+     * @return LLM 响应（可能是文本回答，也可能包含 Tool Call）
+     */
+    default LlmResponse chat(List<LlmMessage> messages, List<ToolDefinition> tools) {
+        return chat(null, messages, tools);
+    }
+
+    /**
+     * 非流式对话（带 Tool，指定模型）
+     *
+     * @param modelName 模型标识，为空使用默认模型
+     * @param messages  消息列表
+     * @param tools     工具能力描述列表
+     * @return LLM 响应（可能是文本回答，也可能包含 Tool Call）
+     */
+    LlmResponse chat(String modelName, List<LlmMessage> messages, List<ToolDefinition> tools);
+
+    /**
      * 流式对话（使用默认模型），按片段实时回调
      *
      * @param messages 消息列表
@@ -65,6 +88,21 @@ public interface LlmClient {
      * @param onChunk   每个内容片段回调
      */
     void stream(String modelName, List<LlmMessage> messages, Consumer<String> onChunk);
+
+    /**
+     * 流式对话（带 Tool，指定模型）
+     * <p>
+     * 内容片段通过 onContent 实时回调；若 LLM 需要调用工具，
+     * 流结束后通过 onToolCalls 回调累积完成的 Tool Call 列表（否则回调空列表）。
+     *
+     * @param modelName  模型标识，为空使用默认模型
+     * @param messages   消息列表
+     * @param tools      工具能力描述列表
+     * @param onContent  内容片段回调
+     * @param onToolCalls 流结束时回调 Tool Call 列表（无则空列表）
+     */
+    void streamChat(String modelName, List<LlmMessage> messages, List<ToolDefinition> tools,
+                    Consumer<String> onContent, Consumer<List<ToolCall>> onToolCalls);
 
     /**
      * 便捷方法：非流式单轮对话（默认模型）

@@ -2,15 +2,13 @@ package com.example.miniaagent.llm.api.controller;
 
 import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.response.R;
-import com.example.miniaagent.context.ContextWindow;
-import com.example.miniaagent.context.ContextWindowRequest;
-import com.example.miniaagent.context.ContextWindowResult;
 import com.example.miniaagent.llm.LlmClient;
-import com.example.miniaagent.llm.LlmMessage;
 import com.example.miniaagent.llm.LlmModelInfo;
+import com.example.miniaagent.llm.LlmResponse;
 import com.example.miniaagent.llm.api.dto.LlmChatRequest;
 import com.example.miniaagent.memory.ConversationMemory;
 import com.example.miniaagent.memory.SummaryService;
+import com.example.miniaagent.toolcalling.ToolCallingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.task.TaskExecutor;
@@ -47,7 +45,7 @@ public class LlmController {
     private final TaskExecutor taskExecutor;
     private final ConversationMemory memory;
     private final SummaryService summaryService;
-    private final ContextWindow contextWindow;
+    private final ToolCallingService toolCallingService;
 
     /**
      * 列出当前可用的模型（供前端模型选择器使用）
@@ -79,18 +77,15 @@ public class LlmController {
         boolean withMemory = conversationId != null && !conversationId.isBlank();
         String userInput = request.getUserInput();
 
-        // 构建上下文：System Prompt → Summary → 最近历史 → 当前输入
-        ContextWindowResult ctx = contextWindow.build(
-                new ContextWindowRequest(conversationId, request.getSystemPrompt(), userInput));
-
         if (withMemory) {
             memory.addUserMessage(conversationId, userInput);
         }
 
-        List<LlmMessage> messages = LlmMessage.fromContext(
-                ctx.systemPrompt(), ctx.conversationSummary(), ctx.historyMessages(), ctx.currentUserInput());
+        // Tool Calling：LLM → (可选 Tool) → LLM → 最终回答
+        LlmResponse response = toolCallingService.chat(
+                request.getModel(), conversationId, request.getSystemPrompt(), userInput);
+        String reply = response.content() == null ? "" : response.content();
 
-        String reply = llmClient.chat(request.getModel(), messages);
         if (withMemory) {
             memory.addAssistantMessage(conversationId, reply);
             // 异步触发增量摘要（不阻塞本次对话）
@@ -125,29 +120,25 @@ public class LlmController {
         boolean withMemory = conversationId != null && !conversationId.isBlank();
         String userInput = request.getUserInput();
 
-        // 构建上下文：System Prompt → Summary → 最近历史 → 当前输入
-        ContextWindowResult ctx = contextWindow.build(
-                new ContextWindowRequest(conversationId, request.getSystemPrompt(), userInput));
-
         if (withMemory) {
             memory.addUserMessage(conversationId, userInput);
         }
-
-        List<LlmMessage> messages = LlmMessage.fromContext(
-                ctx.systemPrompt(), ctx.conversationSummary(), ctx.historyMessages(), ctx.currentUserInput());
 
         StringBuilder reply = new StringBuilder();
         SseEmitter emitter = new SseEmitter(180_000L);
         taskExecutor.execute(() -> {
             try {
-                llmClient.stream(request.getModel(), messages, chunk -> {
-                    reply.append(chunk);
-                    try {
-                        emitter.send(SseEmitter.event().data(chunk));
-                    } catch (Exception e) {
-                        throw new RuntimeException(e);
-                    }
-                });
+                // Tool Calling 流式：LLM → (可选 Tool) → LLM，内容实时下发
+                toolCallingService.chatStreaming(
+                        request.getModel(), conversationId, request.getSystemPrompt(), userInput,
+                        chunk -> {
+                            reply.append(chunk);
+                            try {
+                                emitter.send(SseEmitter.event().data(chunk));
+                            } catch (Exception e) {
+                                throw new RuntimeException(e);
+                            }
+                        });
                 emitter.send(SseEmitter.event().data("[DONE]"));
                 if (withMemory) {
                     memory.addAssistantMessage(conversationId, reply.toString());

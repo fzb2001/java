@@ -1,6 +1,8 @@
 package com.example.miniaagent.llm;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.miniaagent.toolcalling.ToolDefinition;
+import com.example.miniaagent.toolcalling.ToolType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -169,5 +171,71 @@ class OpenAiLlmClientTest {
     @Test
     void getModelName_returnsConfiguredModel() {
         assertEquals("test-model", client.getModelName());
+    }
+
+    @Test
+    void chat_withTools_parsesToolCalls() {
+        server.expect(requestTo("https://llm.example.com/v1/chat/completions"))
+                .andExpect(method(org.springframework.http.HttpMethod.POST))
+                .andRespond(withSuccess(
+                        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,"
+                                + "\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\","
+                                + "\"function\":{\"name\":\"get_device_status\","
+                                + "\"arguments\":\"{\\\"deviceId\\\":\\\"CHILLER-001\\\"}\"}}]}}]}",
+                        MediaType.APPLICATION_JSON));
+
+        LlmResponse response = client.chat(List.of(LlmMessage.user("hi")), List.of(toolDef()));
+
+        assertTrue(response.hasToolCalls());
+        assertEquals("get_device_status", response.toolCalls().get(0).getToolCode());
+        assertEquals("call_1", response.toolCalls().get(0).getId());
+        assertTrue(response.toolCalls().get(0).getArguments().contains("CHILLER-001"));
+        server.verify();
+    }
+
+    @Test
+    void chat_withTools_noToolCall_returnsContent() {
+        server.expect(requestTo("https://llm.example.com/v1/chat/completions"))
+                .andExpect(method(org.springframework.http.HttpMethod.POST))
+                .andRespond(withSuccess(
+                        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"你好\"}}]}",
+                        MediaType.APPLICATION_JSON));
+
+        LlmResponse response = client.chat(List.of(LlmMessage.user("hi")), List.of(toolDef()));
+
+        assertEquals("你好", response.content());
+        assertTrue(!response.hasToolCalls());
+    }
+
+    @Test
+    void streamChat_accumulatesDeltaToolCalls() {
+        String sse = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\","
+                + "\"function\":{\"name\":\"get_device_status\",\"arguments\":\"\"}}]}}]}\n\n"
+                + "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"device\"}}]}}]}\n\n"
+                + "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"Id\\\":\\\"CHILLER-001\\\"}\"}}]}}]}\n\n"
+                + "data: [DONE]\n\n";
+
+        server.expect(requestTo("https://llm.example.com/v1/chat/completions"))
+                .andExpect(method(org.springframework.http.HttpMethod.POST))
+                .andRespond(withSuccess(sse, MediaType.TEXT_EVENT_STREAM));
+
+        StringBuilder content = new StringBuilder();
+        List<ToolCall>[] captured = new List[1];
+        client.streamChat(null, List.of(LlmMessage.user("hi")), List.of(toolDef()),
+                content::append, tc -> captured[0] = tc);
+
+        assertEquals(1, captured[0].size());
+        assertEquals("get_device_status", captured[0].get(0).getToolCode());
+        assertTrue(captured[0].get(0).getArguments().contains("CHILLER-001"));
+    }
+
+    private ToolDefinition toolDef() {
+        ToolDefinition def = new ToolDefinition();
+        def.setCode("get_device_status");
+        def.setName("Get Device Status");
+        def.setType(ToolType.QUERY);
+        def.setDescription("查询设备状态");
+        def.setInputSchema("{\"type\":\"object\",\"properties\":{\"deviceId\":{\"type\":\"string\"}},\"required\":[\"deviceId\"]}");
+        return def;
     }
 }

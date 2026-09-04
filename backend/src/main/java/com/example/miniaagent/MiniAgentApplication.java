@@ -15,7 +15,8 @@ import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
 @MapperScan({
         "com.example.miniaagent.agent.infrastructure.mapper",
         "com.example.miniaagent.system.infrastructure.mapper",
-        "com.example.miniaagent.memory.infrastructure.mapper"
+        "com.example.miniaagent.memory.infrastructure.mapper",
+        "com.example.miniaagent.device.infrastructure.mapper"
 })
 public class MiniAgentApplication {
 
