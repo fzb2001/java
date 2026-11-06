@@ -28,6 +28,8 @@ export interface StreamResult {
   ok: boolean
   text: string
   error?: string
+  /** 用户主动中止（Stop） */
+  aborted?: boolean
 }
 
 export interface StreamChatPayload {
@@ -41,16 +43,27 @@ export interface StreamChatPayload {
 /**
  * 流式对话：通过 SSE 调用 /api/llm/chat/stream，实时回调模型回复片段。
  * 每个 SSE 事件为一行或多行 data:，内容片段直接拼接。
+ * 传入 signal 可主动中断请求（停止生成）。
  */
 export async function streamChat(
   payload: StreamChatPayload,
-  onChunk?: (chunk: string) => void
+  onChunk?: (chunk: string) => void,
+  signal?: AbortSignal
 ): Promise<StreamResult> {
-  const response = await fetch('/api/llm/chat/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  })
+  let response: Response
+  try {
+    response = await fetch('/api/llm/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal
+    })
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') {
+      return { ok: false, text: '', error: '已停止生成', aborted: true }
+    }
+    return { ok: false, text: '', error: (e as Error).message }
+  }
 
   if (!response.ok || !response.body) {
     let msg = `请求失败 (${response.status})`
@@ -96,6 +109,9 @@ export async function streamChat(
     }
     return { ok: true, text }
   } catch (e) {
+    if ((e as Error).name === 'AbortError') {
+      return { ok: false, text, error: '已停止生成', aborted: true }
+    }
     return { ok: false, text, error: (e as Error).message }
   }
 }

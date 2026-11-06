@@ -3,23 +3,28 @@
     <!-- 移动端遮罩 -->
     <div v-if="mobileOpen" class="backdrop" @click="mobileOpen = false"></div>
 
-    <!-- 左侧栏：新建聊天 + 历史聊天 -->
-    <aside class="sidebar" :class="{ 'mobile-open': mobileOpen }">
+    <!-- 左侧栏 -->
+    <aside
+      class="sidebar"
+      :class="{ 'mobile-open': mobileOpen, collapsed }"
+      :inert="collapsed && !mobileOpen"
+    >
       <div class="sidebar-head">
         <div class="brand">
-          <div class="brand-mark">
-            <el-icon :size="16"><Promotion /></el-icon>
-          </div>
+          <BrandMark :size="20" />
           <span class="brand-name">Mini Agent</span>
         </div>
-        <button class="icon-btn" type="button" @click="mobileOpen = false" aria-label="收起">
-          <el-icon :size="16"><Close /></el-icon>
+        <button class="icon-btn collapse-btn" type="button" title="收起侧栏" @click="toggleCollapsed">
+          <el-icon :size="17"><Fold /></el-icon>
+        </button>
+        <button class="icon-btn close-btn" type="button" title="关闭" @click="mobileOpen = false">
+          <el-icon :size="17"><Close /></el-icon>
         </button>
       </div>
 
       <div class="sidebar-body">
         <button class="new-chat-btn" type="button" @click="handleNewChat">
-          <el-icon :size="16"><Plus /></el-icon>
+          <el-icon :size="16"><EditPen /></el-icon>
           <span>新建聊天</span>
         </button>
 
@@ -30,73 +35,79 @@
             v-model="chat.searchQuery"
             class="search-input"
             type="text"
-            placeholder="搜索历史对话"
+            placeholder="搜索聊天"
           />
           <button
             v-if="chat.searchQuery"
             class="clear-btn"
             type="button"
-            @click="chat.searchQuery = ''"
             aria-label="清空搜索"
+            @click="chat.searchQuery = ''"
           >
             <el-icon :size="12"><Close /></el-icon>
           </button>
         </div>
 
         <div class="history-area">
-          <div v-if="chat.filteredConversations.length === 0" class="history-empty">
+          <div v-if="chat.conversationGroups.length === 0" class="history-empty">
             <span v-if="chat.searchQuery">未找到相关对话</span>
             <span v-else>暂无历史对话</span>
           </div>
 
-          <div
-            v-for="conv in chat.filteredConversations"
-            :key="conv.id"
-            class="conv-item"
-            :class="{ active: conv.id === chat.activeId }"
-            @click="handleSwitch(conv.id)"
-          >
-            <el-icon class="conv-icon" :size="15"><ChatDotRound /></el-icon>
-            <span class="conv-title">{{ conv.title }}</span>
-            <div class="conv-actions" @click.stop>
-              <button
-                class="mini-btn"
-                type="button"
-                title="重命名"
-                @click="startRename(conv)"
+          <div v-for="group in chat.conversationGroups" :key="group.label" class="conv-group">
+            <div class="group-label">{{ group.label }}</div>
+
+            <div
+              v-for="conv in group.items"
+              :key="conv.id"
+              class="conv-item"
+              :class="{ active: conv.id === chat.activeId }"
+              @click="handleSwitch(conv.id)"
+            >
+              <span class="conv-title">{{ conv.title }}</span>
+
+              <el-dropdown
+                trigger="click"
+                placement="bottom-end"
+                @command="handleCommand($event, conv)"
+                @click.stop
               >
-                <el-icon :size="13"><EditPen /></el-icon>
-              </button>
-              <button
-                class="mini-btn danger"
-                type="button"
-                title="删除"
-                @click="handleDelete(conv)"
-              >
-                <el-icon :size="13"><Delete /></el-icon>
-              </button>
+                <button class="conv-more" type="button" title="更多" @click.stop>
+                  <el-icon :size="15"><MoreFilled /></el-icon>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </div>
         </div>
       </div>
 
       <div class="sidebar-foot">
-        <div class="agent-status" :title="backendStatusText">
-          <span class="pulse-dot" :class="{ offline: !chat.backendOnline }"></span>
-          <span>{{ backendStatusText }}</span>
-        </div>
-        <div class="foot-actions">
-          <button
-            class="theme-btn"
-            type="button"
-            title="切换主题"
-            @click="cycleTheme"
-          >
-            <el-icon :size="16">
+        <el-dropdown trigger="click" placement="top-start" @command="onThemeCommand">
+          <button class="foot-btn" type="button" title="切换主题">
+            <el-icon :size="15">
               <Moon v-if="isDark" />
               <Sunny v-else />
             </el-icon>
+            <span>{{ themeLabel }}</span>
           </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="light">浅色</el-dropdown-item>
+              <el-dropdown-item command="dark">深色</el-dropdown-item>
+              <el-dropdown-item command="system">跟随系统</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <div class="agent-status" :title="backendStatusText">
+          <span class="pulse-dot" :class="{ offline: !chat.backendOnline }"></span>
+          <span class="status-text">{{ chat.backendOnline ? '在线' : '离线' }}</span>
         </div>
       </div>
     </aside>
@@ -104,7 +115,7 @@
     <!-- 中间对话区 -->
     <div class="main">
       <router-view v-slot="{ Component }">
-        <component :is="Component" @open-sidebar="mobileOpen = true" />
+        <component :is="Component" @toggle-sidebar="onToggleSidebar" />
       </router-view>
     </div>
   </div>
@@ -114,23 +125,30 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  ChatDotRound,
   Close,
-  Delete,
   EditPen,
+  Fold,
   Moon,
-  Plus,
-  Promotion,
+  MoreFilled,
   Search,
   Sunny
 } from '@element-plus/icons-vue'
-import { useChatStore } from '@/stores/chat'
+import BrandMark from '@/components/BrandMark.vue'
+import { useChatStore, type ThemeMode } from '@/stores/chat'
 import type { ChatConversation } from '@/types'
+
+const COLLAPSE_KEY = 'agent.sidebar.collapsed'
 
 const chat = useChatStore()
 const mobileOpen = ref(false)
+const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
 
-const isDark = computed(() => chat.theme !== 'light')
+const isDark = computed(() => chat.resolvedTheme === 'dark')
+
+const themeLabel = computed(() => {
+  if (chat.theme === 'system') return '跟随系统'
+  return chat.theme === 'dark' ? '深色' : '浅色'
+})
 
 const backendStatusText = computed(() =>
   chat.backendOnline ? 'Local Runtime · 在线' : 'Runtime 离线'
@@ -150,6 +168,19 @@ const handleWindowFocus = () => {
   void chat.refreshIfNeeded()
 }
 
+const isMobileView = () => window.matchMedia('(max-width: 768px)').matches
+
+/** 桌面端折叠 / 移动端打开抽屉 */
+const onToggleSidebar = () => {
+  if (isMobileView()) mobileOpen.value = true
+  else toggleCollapsed()
+}
+
+const toggleCollapsed = () => {
+  collapsed.value = !collapsed.value
+  localStorage.setItem(COLLAPSE_KEY, collapsed.value ? '1' : '0')
+}
+
 const handleNewChat = () => {
   chat.searchQuery = ''
   chat.newConversation()
@@ -157,8 +188,13 @@ const handleNewChat = () => {
 }
 
 const handleSwitch = (id: string) => {
-  chat.switchConversation(id)
+  void chat.switchConversation(id)
   mobileOpen.value = false
+}
+
+const handleCommand = (command: string | number | object, conv: ChatConversation) => {
+  if (command === 'rename') void startRename(conv)
+  else if (command === 'delete') void handleDelete(conv)
 }
 
 const handleDelete = async (conv: ChatConversation) => {
@@ -190,9 +226,10 @@ const startRename = async (conv: ChatConversation) => {
   }
 }
 
-const cycleTheme = () => {
-  const next = isDark.value ? 'light' : 'dark'
-  chat.setTheme(next)
+const onThemeCommand = (command: string | number | object) => {
+  if (command === 'light' || command === 'dark' || command === 'system') {
+    chat.setTheme(command as ThemeMode)
+  }
 }
 </script>
 
@@ -206,47 +243,43 @@ const cycleTheme = () => {
 
 /* ---------- Sidebar ---------- */
 .sidebar {
-  width: 260px;
-  flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  width: 260px;
+  flex-shrink: 0;
+  overflow: hidden;
   background: var(--app-sidebar-bg);
-  color: var(--app-sidebar-text);
   border-right: 1px solid var(--app-border);
+  transition: width 0.2s ease, border-color 0.2s ease;
   z-index: 30;
+}
+
+.sidebar.collapsed {
+  width: 0;
+  border-right-width: 0;
 }
 
 .sidebar-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
+  gap: 8px;
+  height: 54px;
   flex-shrink: 0;
-  padding: 0 16px;
+  padding: 0 10px 0 16px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
-}
-
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #10a37f, #0d9488);
+  color: var(--app-text);
 }
 
 .brand-name {
   font-size: 15px;
-  font-weight: 700;
-  color: var(--app-text);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -255,12 +288,13 @@ const cycleTheme = () => {
   place-items: center;
   width: 30px;
   height: 30px;
+  flex-shrink: 0;
   border: none;
   cursor: pointer;
   color: var(--app-text-muted);
   background: transparent;
   border-radius: 7px;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .icon-btn:hover {
@@ -268,35 +302,38 @@ const cycleTheme = () => {
   background: var(--app-hover);
 }
 
+.close-btn {
+  display: none;
+}
+
 .sidebar-body {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 8px 12px 4px;
+  padding: 4px 10px;
 }
 
 .new-chat-btn {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  height: 44px;
+  height: 40px;
   flex-shrink: 0;
-  border: 1px solid var(--app-border-strong);
+  padding: 0 10px;
+  border: none;
   border-radius: 10px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--app-text);
-  background: var(--app-surface);
+  background: transparent;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 
 .new-chat-btn:hover {
   background: var(--app-hover);
-  border-color: var(--app-accent);
 }
 
 .search-box {
@@ -304,23 +341,23 @@ const cycleTheme = () => {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  margin-top: 12px;
+  height: 36px;
+  margin-top: 8px;
   flex-shrink: 0;
-  padding: 0 8px 0 30px;
-  border: 1px solid var(--app-border-strong);
-  border-radius: 8px;
+  padding: 0 8px 0 32px;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
   background: var(--app-surface);
   transition: border-color 0.15s ease;
 }
 
 .search-box:focus-within {
-  border-color: var(--app-accent);
+  border-color: var(--app-border-strong);
 }
 
 .search-icon {
   position: absolute;
-  left: 9px;
+  left: 10px;
   color: var(--app-text-muted);
   pointer-events: none;
 }
@@ -331,6 +368,7 @@ const cycleTheme = () => {
   border: none;
   outline: none;
   background: transparent;
+  font-family: inherit;
   font-size: 13px;
   color: var(--app-text);
 }
@@ -360,30 +398,37 @@ const cycleTheme = () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  margin-top: 10px;
-  padding-right: 2px;
+  margin-top: 4px;
+  padding-bottom: 8px;
 }
 
 .history-empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 0;
+  padding: 28px 0;
   font-size: 12px;
+  color: var(--app-text-muted);
+}
+
+.group-label {
+  padding: 14px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--app-text-muted);
 }
 
 .conv-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  margin: 2px 0;
-  padding: 0 10px;
+  gap: 6px;
+  height: 36px;
+  padding: 0 6px 0 10px;
   border-radius: 8px;
   cursor: pointer;
   color: var(--app-text-secondary);
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .conv-item:hover {
@@ -391,18 +436,8 @@ const cycleTheme = () => {
 }
 
 .conv-item.active {
-  background: var(--app-accent-soft);
+  background: var(--app-hover-strong);
   color: var(--app-text);
-  font-weight: 600;
-}
-
-.conv-icon {
-  flex-shrink: 0;
-  color: var(--app-text-muted);
-}
-
-.conv-item.active .conv-icon {
-  color: var(--app-accent);
 }
 
 .conv-title {
@@ -414,39 +449,35 @@ const cycleTheme = () => {
   font-size: 13px;
 }
 
-.conv-actions {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.conv-item:hover .conv-actions,
-.conv-item.active .conv-actions {
-  display: flex;
-}
-
-.mini-btn {
+.conv-more {
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
+  flex-shrink: 0;
   border: none;
   cursor: pointer;
+  opacity: 0;
   color: var(--app-text-muted);
   background: transparent;
   border-radius: 6px;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
-.mini-btn:hover {
+.conv-item:hover .conv-more,
+.conv-item.active .conv-more {
+  opacity: 1;
+}
+
+.conv-more:hover {
   color: var(--app-text);
-  background: var(--app-hover);
+  background: var(--app-hover-strong);
 }
 
-.mini-btn.danger:hover {
-  color: var(--app-danger);
-  background: var(--app-danger-soft);
+@media (hover: none) {
+  .conv-more {
+    opacity: 1;
+  }
 }
 
 /* ---------- Sidebar footer ---------- */
@@ -454,21 +485,46 @@ const cycleTheme = () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-height: 52px;
   flex-shrink: 0;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border-top: 1px solid var(--app-border);
+}
+
+.foot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--app-text-secondary);
+  background: transparent;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.foot-btn:hover {
+  color: var(--app-text);
+  background: var(--app-hover);
 }
 
 .agent-status {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
+  padding-right: 4px;
   font-size: 12px;
   color: var(--app-text-muted);
   white-space: nowrap;
+}
+
+.status-text {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -500,25 +556,6 @@ const cycleTheme = () => {
   }
 }
 
-.theme-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  border: none;
-  cursor: pointer;
-  color: var(--app-text-muted);
-  background: transparent;
-  border-radius: 7px;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-
-.theme-btn:hover {
-  color: var(--app-text);
-  background: var(--app-hover);
-}
-
 /* ---------- Main area ---------- */
 .main {
   flex: 1;
@@ -537,19 +574,19 @@ const cycleTheme = () => {
   z-index: 20;
 }
 
-.sidebar-head .icon-btn {
-  display: none;
-}
-
 @media (max-width: 768px) {
   .sidebar {
     position: fixed;
     left: 0;
     top: 0;
     bottom: 0;
+    width: 280px;
     transform: translateX(-100%);
     transition: transform 0.22s ease;
     box-shadow: 12px 0 32px rgba(15, 23, 42, 0.25);
+  }
+
+  .sidebar.collapsed {
     width: 280px;
   }
 
@@ -557,7 +594,11 @@ const cycleTheme = () => {
     transform: translateX(0);
   }
 
-  .sidebar-head .icon-btn {
+  .collapse-btn {
+    display: none;
+  }
+
+  .close-btn {
     display: inline-grid;
   }
 }

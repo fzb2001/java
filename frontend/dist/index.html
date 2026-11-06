@@ -4,11 +4,29 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mini Agent Runtime</title>
-    <script type="module" crossorigin src="/assets/index-D5-VPR16.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-HyTgl_D5.css">
+    <meta name="color-scheme" content="light dark" />
+    <title>Mini Agent</title>
+    <script>
+      // Apply the saved/system theme before first paint to avoid a flash of light UI.
+      (function () {
+        try {
+          var saved = localStorage.getItem('agent.chat.theme') || 'system'
+          var dark =
+            saved === 'dark' ||
+            (saved !== 'light' &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+          if (dark) document.documentElement.classList.add('dark')
+          document.documentElement.style.backgroundColor = dark ? '#212121' : '#ffffff'
+        } catch (e) {
+          /* ignore */
+        }
+      })()
+    </script>
+    <script type="module" crossorigin src="/assets/index-C3dJGDaD.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CJYx9BU_.css">
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app"></div>
   </body>
 </html>

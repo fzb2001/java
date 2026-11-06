@@ -4,6 +4,7 @@ import type {
   Agent,
   ChatConversation,
   ChatMessage,
+  ConversationGroup,
   ConversationRecord,
   LlmModelInfo,
   MessageRecord
@@ -14,6 +15,7 @@ import * as chatApi from '@/api/chat'
 export type ThemeMode = 'light' | 'dark' | 'system'
 
 const THEME_KEY = 'agent.chat.theme'
+const DAY_MS = 24 * 60 * 60 * 1000
 
 /** 未选择 Agent 时的默认系统提示词 */
 const DEFAULT_SYSTEM_PROMPT = '你是一个智能助手，请用中文简洁、准确地回答用户的问题。'
@@ -58,8 +60,15 @@ export const useChatStore = defineStore('chat', () => {
   const selectedAgentId = ref<number | null>(null)
   const llmModels = ref<LlmModelInfo[]>([])
   const selectedModel = ref<LlmModelInfo | null>(null)
-  const theme = ref<ThemeMode>('light')
+  const theme = ref<ThemeMode>('system')
+  /** 实际生效的主题（system 解析后的结果） */
+  const resolvedTheme = ref<'light' | 'dark'>('light')
   const backendOnline = ref(false)
+  /** 是否正在流式接收回复 */
+  const isStreaming = ref(false)
+
+  let abortController: AbortController | null = null
+  let systemThemeMq: MediaQueryList | null = null
 
   const activeConversation = computed<ChatConversation | null>(() => {
     if (!activeId.value) return null
@@ -77,6 +86,30 @@ export const useChatStore = defineStore('chat', () => {
     const q = searchQuery.value.trim().toLowerCase()
     if (!q) return conversations.value
     return conversations.value.filter((c) => c.title.toLowerCase().includes(q))
+  })
+
+  /** 侧栏按「今天 / 昨天 / 前 7 天 / 更早」分组 */
+  const conversationGroups = computed<ConversationGroup[]>(() => {
+    const now = new Date()
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const yesterdayStart = todayStart - DAY_MS
+    const weekStart = todayStart - 6 * DAY_MS
+
+    const buckets: ConversationGroup[] = [
+      { label: '今天', items: [] },
+      { label: '昨天', items: [] },
+      { label: '前 7 天', items: [] },
+      { label: '更早', items: [] }
+    ]
+
+    for (const conv of filteredConversations.value) {
+      if (conv.updatedAt >= todayStart) buckets[0].items.push(conv)
+      else if (conv.updatedAt >= yesterdayStart) buckets[1].items.push(conv)
+      else if (conv.updatedAt >= weekStart) buckets[2].items.push(conv)
+      else buckets[3].items.push(conv)
+    }
+
+    return buckets.filter((b) => b.items.length > 0)
   })
 
   async function init(): Promise<void> {
@@ -166,6 +199,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function switchConversation(id: string): Promise<void> {
+    if (isStreaming.value) stopStreaming()
     activeId.value = id
     await loadMessages(id)
   }
@@ -204,7 +238,7 @@ export const useChatStore = defineStore('chat', () => {
    */
   async function sendMessage(text: string): Promise<void> {
     const input = text.trim()
-    if (!input) return
+    if (!input || isStreaming.value) return
     if (!selectedModel.value) return
     const agent = selectedAgent.value
     const systemPrompt = agent?.systemPrompt || DEFAULT_SYSTEM_PROMPT
@@ -238,7 +272,11 @@ export const useChatStore = defineStore('chat', () => {
     }
     messages.value.push(userMsg, assistantMsg)
     // 响应式代理引用：后续更新一律通过它，确保 UI 实时刷新
-    const liveMsg = messages.value[messages.value.length - 1]
+    const assistantIndex = messages.value.length - 1
+    const liveMsg = messages.value[assistantIndex]
+
+    isStreaming.value = true
+    abortController = new AbortController()
 
     try {
       const result = await streamChat(
@@ -250,14 +288,26 @@ export const useChatStore = defineStore('chat', () => {
         },
         (chunk) => {
           liveMsg.content += chunk
-        }
+        },
+        abortController.signal
       )
 
-      liveMsg.success = result.ok
-      if (result.ok) {
+      if (result.aborted) {
+        if (!liveMsg.content) {
+          // 还没输出任何内容就停止：直接移除这条空的助手消息
+          messages.value.splice(assistantIndex, 1)
+        } else {
+          liveMsg.report = liveMsg.content
+          liveMsg.success = true
+          liveMsg.status = 'done'
+          liveMsg.stopped = true
+        }
+      } else if (result.ok) {
+        liveMsg.success = true
         liveMsg.report = liveMsg.content
         liveMsg.status = 'done'
       } else {
+        liveMsg.success = false
         liveMsg.status = 'error'
         liveMsg.errorMessage = result.error
         if (!liveMsg.content) {
@@ -268,11 +318,22 @@ export const useChatStore = defineStore('chat', () => {
       liveMsg.content = '执行请求失败，请确认后端已启动'
       liveMsg.success = false
       liveMsg.status = 'error'
+    } finally {
+      isStreaming.value = false
+      abortController = null
     }
 
     // 刷新会话列表（标题/时间已由后端持久化）
     await loadConversations()
-    activeId.value = conv.id
+    // 若流式期间用户已切到别的会话，不要把它拉回来
+    if (!activeId.value || activeId.value === conv.id) {
+      activeId.value = conv.id
+    }
+  }
+
+  /** 停止当前的流式生成 */
+  function stopStreaming(): void {
+    abortController?.abort()
   }
 
   // ---- 主题 ----
@@ -285,14 +346,24 @@ export const useChatStore = defineStore('chat', () => {
       resolved = theme.value
     }
     root.dataset.theme = resolved
+    root.style.backgroundColor = resolved === 'dark' ? '#212121' : '#ffffff'
+    resolvedTheme.value = resolved
     // Element Plus 深色模式
     root.classList.toggle('dark', resolved === 'dark')
   }
 
+  function handleSystemThemeChange(): void {
+    if (theme.value === 'system') applyTheme()
+  }
+
   async function loadTheme(): Promise<void> {
     const saved = localStorage.getItem(THEME_KEY)
-    theme.value = saved === 'dark' || saved === 'system' ? saved : 'light'
+    theme.value = saved === 'dark' || saved === 'light' || saved === 'system' ? saved : 'system'
     applyTheme()
+    if (!systemThemeMq && typeof window !== 'undefined' && window.matchMedia) {
+      systemThemeMq = window.matchMedia('(prefers-color-scheme: dark)')
+      systemThemeMq.addEventListener('change', handleSystemThemeChange)
+    }
   }
 
   function setTheme(t: ThemeMode): void {
@@ -309,12 +380,15 @@ export const useChatStore = defineStore('chat', () => {
     llmModels,
     selectedModel,
     theme,
+    resolvedTheme,
     backendOnline,
+    isStreaming,
     activeConversation,
     messages,
     selectedAgent,
     searchQuery,
     filteredConversations,
+    conversationGroups,
     init,
     loadAgents,
     loadLlmModels,
@@ -326,6 +400,7 @@ export const useChatStore = defineStore('chat', () => {
     renameConversation,
     deleteConversation,
     sendMessage,
+    stopStreaming,
     setTheme
   }
 })

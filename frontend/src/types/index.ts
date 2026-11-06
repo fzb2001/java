@@ -76,6 +76,8 @@ export interface ChatMessage {
   errorMessage?: string
   /** pending=正在执行 done=完成 error=失败 */
   status: 'pending' | 'done' | 'error'
+  /** 用户主动停止生成 */
+  stopped?: boolean
   createdAt: number
 }
 
@@ -85,6 +87,12 @@ export interface ChatConversation {
   title: string
   createdAt: number
   updatedAt: number
+}
+
+/** 会话按时间分组（侧栏展示） */
+export interface ConversationGroup {
+  label: string
+  items: ChatConversation[]
 }
 
 /** 后端 conversation 表记录 */
@@ -112,4 +120,11 @@ export interface LlmModelInfo {
   name: string
   label: string
   model: string
+}
+
+/** 空状态的推荐卡片 */
+export interface SuggestionItem {
+  title: string
+  sub: string
+  prompt: string
 }
