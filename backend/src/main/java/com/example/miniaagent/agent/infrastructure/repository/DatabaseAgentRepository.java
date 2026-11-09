@@ -49,15 +49,14 @@ public class DatabaseAgentRepository implements AgentRepository {
     }
 
     @Override
-    public Agent update(Agent agent) {
+    public int update(Agent agent) {
         log.debug("Updating Agent: {}", agent.getId());
-        agentMapper.updateById(agent);
-        return agent;
+        return agentMapper.updateById(agent);
     }
 
     @Override
-    public void deleteById(Long id) {
+    public int deleteById(Long id) {
         log.debug("Deleting Agent by id: {}", id);
-        agentMapper.deleteById(id);
+        return agentMapper.deleteById(id);
     }
 }

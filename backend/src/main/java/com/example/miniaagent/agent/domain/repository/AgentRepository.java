@@ -46,14 +46,15 @@ public interface AgentRepository {
      * 更新 Agent
      *
      * @param agent Agent 实例
-     * @return 更新后的 Agent
+     * @return 受影响行数
      */
-    Agent update(Agent agent);
+    int update(Agent agent);
 
     /**
      * 根据 ID 删除 Agent
      *
      * @param id Agent ID
+     * @return 受影响行数
      */
-    void deleteById(Long id);
+    int deleteById(Long id);
 }

@@ -1,8 +1,13 @@
 package com.example.miniaagent.agent.api.controller;
 
-import com.example.miniaagent.common.response.R;
+import com.example.miniaagent.agent.api.dto.AgentCreateRequest;
+import com.example.miniaagent.agent.api.dto.AgentUpdateRequest;
+import com.example.miniaagent.agent.api.vo.AgentVO;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.service.AgentService;
+import com.example.miniaagent.common.exception.BusinessException;
+import com.example.miniaagent.common.response.R;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -13,6 +18,9 @@ import java.util.List;
  * Agent 控制器
  * <p>
  * 提供 Agent 的 CRUD REST API 接口。
+ * <p>
+ * 请求侧使用 DTO + Bean Validation，响应侧使用 VO，
+ * 不直接暴露领域实体（避免泄露 {@code @TableName} 等持久化细节）。
  */
 @Slf4j
 @RestController
@@ -25,27 +33,35 @@ public class AgentController {
     /**
      * 创建 Agent
      *
-     * @param agent Agent 实体
+     * @param request 创建请求
      * @return 创建成功的 Agent
      */
     @PostMapping
-    public R<Agent> create(@RequestBody Agent agent) {
-        log.info("创建 Agent: {}", agent.getName());
-        Agent created = agentService.create(agent);
-        return R.success(created);
+    public R<AgentVO> create(@Valid @RequestBody AgentCreateRequest request) {
+        log.info("创建 Agent: {}", request.getName());
+
+        Agent agent = new Agent();
+        agent.setName(request.getName());
+        agent.setDescription(request.getDescription());
+        agent.setSystemPrompt(request.getSystemPrompt());
+
+        return R.success(AgentVO.from(agentService.create(agent)));
     }
 
     /**
      * 根据 ID 查询 Agent
      *
      * @param id Agent ID
-     * @return Agent 实体
+     * @return Agent 信息；不存在时返回 404 错误
      */
     @GetMapping("/{id}")
-    public R<Agent> getById(@PathVariable Long id) {
+    public R<AgentVO> getById(@PathVariable Long id) {
         log.info("查询 Agent: id={}", id);
         Agent agent = agentService.getById(id);
-        return R.success(agent);
+        if (agent == null) {
+            throw new BusinessException(404, "Agent 不存在");
+        }
+        return R.success(AgentVO.from(agent));
     }
 
     /**
@@ -54,25 +70,29 @@ public class AgentController {
      * @return Agent 列表
      */
     @GetMapping
-    public R<List<Agent>> list() {
+    public R<List<AgentVO>> list() {
         log.info("查询所有 Agent");
-        List<Agent> agents = agentService.list();
-        return R.success(agents);
+        return R.success(agentService.list().stream().map(AgentVO::from).toList());
     }
 
     /**
      * 更新 Agent
      *
-     * @param id    Agent ID
-     * @param agent 更新内容
+     * @param id      Agent ID
+     * @param request 更新请求
      * @return 更新成功的 Agent
      */
     @PutMapping("/{id}")
-    public R<Agent> update(@PathVariable Long id, @RequestBody Agent agent) {
+    public R<AgentVO> update(@PathVariable Long id, @Valid @RequestBody AgentUpdateRequest request) {
         log.info("更新 Agent: id={}", id);
+
+        Agent agent = new Agent();
         agent.setId(id);
-        Agent updated = agentService.update(agent);
-        return R.success(updated);
+        agent.setName(request.getName());
+        agent.setDescription(request.getDescription());
+        agent.setSystemPrompt(request.getSystemPrompt());
+
+        return R.success(AgentVO.from(agentService.update(agent)));
     }
 
     /**

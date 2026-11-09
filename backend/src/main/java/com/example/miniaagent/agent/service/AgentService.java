@@ -40,6 +40,7 @@ public interface AgentService {
      *
      * @param agent Agent 实例
      * @return 更新后的 Agent
+     * @throws com.example.miniaagent.common.exception.BusinessException 记录不存在时抛出 404
      */
     Agent update(Agent agent);
 
@@ -47,6 +48,7 @@ public interface AgentService {
      * 根据 ID 删除 Agent
      *
      * @param id Agent ID
+     * @throws com.example.miniaagent.common.exception.BusinessException 记录不存在时抛出 404
      */
     void deleteById(Long id);
 }
