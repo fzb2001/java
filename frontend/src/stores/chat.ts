@@ -49,7 +49,12 @@ export const useChatStore = defineStore('chat', {
 
   actions: {
     persist() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.conversations))
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.conversations))
+      } catch (e) {
+        // 配额不足（QuotaExceededError）时降级为仅内存存储，避免异常中断会话流程
+        console.warn('会话持久化失败，本地存储空间可能已满:', e)
+      }
     },
 
     /** 新建对话并切换过去，返回新会话 */

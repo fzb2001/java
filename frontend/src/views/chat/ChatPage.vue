@@ -50,6 +50,15 @@
         >
           <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
+        <!-- 列表为空时由用户显式初始化，避免多标签页隐式并发创建重复 Agent -->
+        <el-button
+          v-if="!agents.length && !agentLoading"
+          size="small"
+          type="primary"
+          @click="createDefaultAgent"
+        >
+          初始化默认 Agent
+        </el-button>
       </header>
 
       <!-- 消息区 -->
@@ -113,6 +122,16 @@ import type { Agent, RuntimeResult } from '@/types'
 
 const chat = useChatStore()
 
+/** 当前用户 ID，通过环境变量配置，避免硬编码 */
+const CURRENT_USER_ID = import.meta.env.VITE_USER_ID || 'web-user'
+
+/** 空列表时用于初始化的默认 Agent */
+const DEFAULT_AGENT = {
+  name: '服务器监控Agent',
+  description: '分析服务器CPU/内存异常并生成报告',
+  systemPrompt: '你是一个服务器运维助手，负责分析服务器指标异常'
+}
+
 const agents = ref<Agent[]>([])
 const agentLoading = ref(false)
 const selectedAgentId = ref<number | null>(null)
@@ -138,17 +157,26 @@ const loadAgents = async () => {
   try {
     const res = await listAgents()
     agents.value = res.data.data || []
-    if (agents.value.length === 0) {
-      const created = await createAgent({
-        name: '服务器监控Agent',
-        description: '分析服务器CPU/内存异常并生成报告',
-        systemPrompt: '你是一个服务器运维助手，负责分析服务器指标异常'
-      })
-      agents.value = [created.data.data]
+    if (agents.value.length) {
+      selectedAgentId.value = agents.value[0].id
     }
-    selectedAgentId.value = agents.value[0].id
   } catch {
     ElMessage.error('无法连接后端服务，请确认后端已启动')
+  } finally {
+    agentLoading.value = false
+  }
+}
+
+/** 显式初始化默认 Agent（仅在列表为空且用户主动触发时执行） */
+const createDefaultAgent = async () => {
+  if (agentLoading.value || agents.value.length) return
+  agentLoading.value = true
+  try {
+    const created = await createAgent(DEFAULT_AGENT)
+    agents.value = [created.data.data]
+    selectedAgentId.value = created.data.data.id
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '创建默认 Agent 失败')
   } finally {
     agentLoading.value = false
   }
@@ -187,26 +215,25 @@ const send = async () => {
       conversationId: backendId,
       userInput: text,
       source: 'WEB',
-      userId: 'admin'
+      userId: CURRENT_USER_ID
     })
     const result: RuntimeResult = res.data.data
-    if (result.success) {
-      chat.updateLastMessage({
-        content: typeof result.data === 'string' ? result.data : '执行完成',
-        loading: false,
-        meta: `耗时 ${result.duration} ms · 计划 ${result.plan?.status ?? '未知'}`
-      })
-    } else {
-      chat.updateLastMessage({
-        content: `执行失败：${result.errorMessage || '未知错误'}`,
-        loading: false,
-        meta: result.plan ? `计划状态 ${result.plan.status}` : undefined
-      })
-    }
-  } catch {
+    // 拦截器已保证 code === 0 才会走到这里，无需再判断 result.success
     chat.updateLastMessage({
-      content: '请求失败，请确认后端服务已启动。',
-      loading: false
+      content: typeof result.data === 'string' ? result.data : '执行完成',
+      loading: false,
+      meta: `耗时 ${result.duration} ms · 计划 ${result.plan?.status ?? '未知'}`
+    })
+  } catch (e) {
+    // 后端失败会以 code !== 0 + msg 返回，拦截器挂载 data 携带 RuntimeResult（含 plan/traceId）
+    const detail = e instanceof Error ? e.message : ''
+    const failure = (e as Error & { data?: RuntimeResult }).data
+    const content =
+      detail && detail !== 'Network Error' ? `执行失败：${detail}` : '请求失败，请确认后端服务已启动。'
+    chat.updateLastMessage({
+      content,
+      loading: false,
+      meta: failure?.plan ? `计划状态 ${failure.plan.status}` : undefined
     })
   } finally {
     sending.value = false
