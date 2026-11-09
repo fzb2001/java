@@ -36,6 +36,22 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+# LLM 配置（OpenAI 兼容协议）
+# 未启用或未配置 base-url 时，LlmPlanner 自动回退规则 Planner，系统行为与未接入 LLM 一致。
+# API Key 不要写进仓库，使用环境变量 LLM_API_KEY 注入。
+app:
+  llm:
+    enabled: ${LLM_ENABLED:false}
+    base-url: ${LLM_BASE_URL:}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:deepseek-flash}
+    temperature: 0.2
+    max-tokens: 1024
+    timeout-ms: 30000
+    # 端点不支持 response_format 时保持 false，仅靠提示词约束 JSON 输出
+    json-mode: false
+    allow-fallback: true
+
 logging:
   level:
     org.springframework.web: info

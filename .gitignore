@@ -65,3 +65,7 @@ backend/target/
 
 # Local assistant workspace data (memory / caches)
 .workbuddy/
+
+# Local secrets
+.llm-key
+application-local.yml

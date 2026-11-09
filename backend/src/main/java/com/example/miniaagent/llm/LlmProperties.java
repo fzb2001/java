@@ -1,0 +1,60 @@
+package com.example.miniaagent.llm;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * LLM 配置
+ * <p>
+ * 通过 {@code app.llm.*} 配置，敏感信息（api-key）只从环境变量读取，不入库。
+ * 未启用或未配置 base-url 时，LlmPlanner 自动回退规则 Planner，系统行为与未接入 LLM 时一致。
+ */
+@Data
+@ConfigurationProperties(prefix = "app.llm")
+public class LlmProperties {
+
+    /**
+     * 是否启用 LLM（默认关闭，配置 Key 后显式开启）
+     */
+    private boolean enabled = false;
+
+    /**
+     * OpenAI 兼容端点，例如 http://host:port/v1
+     */
+    private String baseUrl;
+
+    /**
+     * API Key，建议通过环境变量 LLM_API_KEY 注入
+     */
+    private String apiKey;
+
+    /**
+     * 默认模型
+     */
+    private String model = "deepseek-flash";
+
+    /**
+     * 采样温度
+     */
+    private double temperature = 0.2D;
+
+    /**
+     * 最大生成 token 数
+     */
+    private int maxTokens = 1024;
+
+    /**
+     * 连接 / 读取超时（毫秒）
+     */
+    private int timeoutMs = 30000;
+
+    /**
+     * 是否请求 JSON 输出模式（端点不支持时保持 false）
+     */
+    private boolean jsonMode = false;
+
+    /**
+     * LLM 不可用或调用失败时是否回退规则 Planner
+     */
+    private boolean allowFallback = true;
+}
