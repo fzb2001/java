@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
@@ -51,8 +52,12 @@ class RuleToolSelectorTest {
 
     @Test
     void selectTool_takesFirst() {
-        assertEquals("query-metric",
-                selector.selectTool("QUERY_METRIC", "metric-analysis",
-                        List.of(tool("query-metric"), tool("snmp-query")), context));
+        ToolSelection selection = selector.selectTool("QUERY_METRIC", "metric-analysis",
+                List.of(tool("query-metric"), tool("snmp-query")), context);
+
+        assertNotNull(selection);
+        assertEquals("query-metric", selection.toolId());
+        assertEquals(ToolSelection.SOURCE_RULE, selection.source());
+        assertNotNull(selection.reason());
     }
 }

@@ -1,5 +1,6 @@
 package com.example.miniaagent.llm.planner;
 
+import com.example.miniaagent.llm.LlmJson;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.planner.model.PlanStep;
@@ -118,25 +119,7 @@ public class PlanResponseParser {
      * @return JSON 文本
      */
     static String extractJson(String raw) {
-        String text = raw.trim();
-        if (text.startsWith("```")) {
-            int firstNewline = text.indexOf('\n');
-            if (firstNewline > 0) {
-                text = text.substring(firstNewline + 1);
-            }
-            int fence = text.lastIndexOf("```");
-            if (fence >= 0) {
-                text = text.substring(0, fence);
-            }
-            text = text.trim();
-        }
-
-        int start = text.indexOf('{');
-        int end = text.lastIndexOf('}');
-        if (start < 0 || end <= start) {
-            throw new IllegalArgumentException("未找到 JSON 对象");
-        }
-        return text.substring(start, end + 1);
+        return LlmJson.extractObject(raw);
     }
 
     private Set<String> normalize(Set<String> actions) {

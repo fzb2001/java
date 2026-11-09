@@ -35,7 +35,7 @@ public class RuleToolSelector implements ToolSelector {
     }
 
     @Override
-    public String selectTool(String action, String capabilityId, List<ToolMetadata> candidates, AgentContext context) {
+    public ToolSelection selectTool(String action, String capabilityId, List<ToolMetadata> candidates, AgentContext context) {
         if (candidates == null || candidates.isEmpty()) {
             log.warn("No tool candidates for action: {} in capability: {}", action, capabilityId);
             return null;
@@ -44,6 +44,6 @@ public class RuleToolSelector implements ToolSelector {
         ToolMetadata selected = candidates.get(0);
         log.info("[RuleSelector] capability={} action={} -> tool={} ({} candidates)",
                 capabilityId, action, selected.getToolId(), candidates.size());
-        return selected.getToolId();
+        return ToolSelection.rule(selected.getToolId(), "规则选择：取第一个候选");
     }
 }

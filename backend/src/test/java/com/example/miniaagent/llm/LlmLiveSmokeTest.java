@@ -4,10 +4,15 @@ import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.llm.planner.LlmPlanner;
 import com.example.miniaagent.llm.planner.PlanResponseParser;
+import com.example.miniaagent.llm.selector.LlmToolSelector;
+import com.example.miniaagent.llm.selector.ToolSelectionParser;
 import com.example.miniaagent.planner.core.DefaultPlanner;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.port.ActionCatalog;
 import com.example.miniaagent.planner.port.ActionDescriptor;
+import com.example.miniaagent.tool.RuleToolSelector;
+import com.example.miniaagent.tool.ToolSelection;
+import com.example.miniaagent.tool.model.ToolMetadata;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -16,6 +21,7 @@ import org.springframework.web.client.RestClient;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -95,6 +101,27 @@ class LlmLiveSmokeTest {
                 + " steps=" + plan.getStepCount()
                 + " name=" + plan.getName()
                 + " actions=" + plan.getSteps().stream().map(step -> step.getAction()).toList());
+
+        // 真实模型选工具：显式要求"全面/网络/负载"，应命中深度版
+        LlmToolSelector toolSelector = new LlmToolSelector(
+                client, properties, new ToolSelectionParser(new ObjectMapper()), new RuleToolSelector());
+        List<ToolMetadata> candidates = List.of(
+                ToolMetadata.builder().toolId("query-metric")
+                        .name("基础指标").description("CPU/内存/磁盘，成本低，适合日常巡检")
+                        .permission("DEVICE_READ").build(),
+                ToolMetadata.builder().toolId("query-metric-deep")
+                        .name("全量指标").description("CPU/内存/磁盘/负载/网络/进程/采样，适合全面体检")
+                        .permission("DEVICE_READ").build());
+
+        context.setUserInput("全面检查 server-001，重点看网络和负载");
+        ToolSelection selection = toolSelector.selectTool("QUERY_METRIC", "metric-analysis", candidates, context);
+        assertNotNull(selection);
+        assertEquals("llm", selection.source(), "真实模型应完成选择，而不是回退");
+        assertTrue(List.of("query-metric", "query-metric-deep").contains(selection.toolId()));
+
+        System.out.println("LIVE_TOOL tool=" + selection.toolId()
+                + " source=" + selection.source()
+                + " reason=" + selection.reason());
     }
 
     private String env(String key, String defaultValue) {

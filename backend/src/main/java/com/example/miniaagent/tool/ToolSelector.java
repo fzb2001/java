@@ -35,13 +35,16 @@ public interface ToolSelector {
     String selectCapability(String action, List<CapabilityMetadata> candidates, AgentContext context);
 
     /**
-     * 第二阶段：在已选 Capability 下的候选 Tool 中选择一个，返回 toolId
+     * 第二阶段：在已选 Capability 下的候选 Tool 中选择一个
+     * <p>
+     * 返回 {@link ToolSelection} 而不是裸 toolId，是为了把"选择理由"和"决策来源"
+     * 一并传递给执行层，写入 ExecutionHistory，便于追踪与回放。
      *
      * @param action       能力单元标识
      * @param capabilityId 已选中的能力标识
      * @param candidates   候选 Tool Metadata（由 ToolRegistry.getToolMetadata 提供）
      * @param context      Agent 运行上下文
-     * @return 选中的 toolId；无候选或无法决策返回 null
+     * @return 选择结果；无候选或无法决策返回 null
      */
-    String selectTool(String action, String capabilityId, List<ToolMetadata> candidates, AgentContext context);
+    ToolSelection selectTool(String action, String capabilityId, List<ToolMetadata> candidates, AgentContext context);
 }

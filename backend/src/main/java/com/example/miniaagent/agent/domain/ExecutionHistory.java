@@ -44,6 +44,28 @@ public class ExecutionHistory {
      */
     public void addEntry(String stepId, String action, String toolName, Object input, Object output,
                          boolean success, String errorMsg, long duration) {
+        addEntry(stepId, action, toolName, input, output, success, errorMsg, duration, null, null);
+    }
+
+    /**
+     * 添加执行记录（带工具选择信息）
+     * <p>
+     * 记录"为什么选这个工具"，供 Trace / Reflection / 前端展示使用。
+     *
+     * @param stepId          步骤 ID
+     * @param action          执行的动作
+     * @param toolName        使用的工具名称
+     * @param input           输入参数
+     * @param output          输出结果
+     * @param success         是否成功
+     * @param errorMsg        错误信息（失败时）
+     * @param duration        耗时（毫秒）
+     * @param selectionReason 工具选择理由
+     * @param selectionSource 工具选择来源（single / rule / llm / fallback）
+     */
+    public void addEntry(String stepId, String action, String toolName, Object input, Object output,
+                         boolean success, String errorMsg, long duration,
+                         String selectionReason, String selectionSource) {
         HistoryEntry entry = new HistoryEntry();
         entry.setStepId(stepId);
         entry.setAction(action);
@@ -53,6 +75,8 @@ public class ExecutionHistory {
         entry.setSuccess(success);
         entry.setErrorMessage(errorMsg);
         entry.setDuration(duration);
+        entry.setSelectionReason(selectionReason);
+        entry.setSelectionSource(selectionSource);
         entry.setTimestamp(LocalDateTime.now());
         entries.add(entry);
     }
@@ -146,5 +170,15 @@ public class ExecutionHistory {
          * 时间戳
          */
         private LocalDateTime timestamp;
+
+        /**
+         * 工具选择理由
+         */
+        private String selectionReason;
+
+        /**
+         * 工具选择来源：single / rule / llm / fallback
+         */
+        private String selectionSource;
     }
 }

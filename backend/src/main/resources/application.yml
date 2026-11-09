@@ -52,6 +52,8 @@ app:
     # 端点不支持 response_format 时保持 false，仅靠提示词约束 JSON 输出
     json-mode: false
     allow-fallback: true
+    # 是否启用 LLM 工具选择（候选唯一时自动短路，不产生调用）
+    tool-selection-enabled: ${LLM_TOOL_SELECTION_ENABLED:true}
 
 logging:
   level:

@@ -14,6 +14,7 @@ import com.example.miniaagent.planner.model.PlanStepStatus;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.tool.Tool;
 import com.example.miniaagent.tool.ToolRegistry;
+import com.example.miniaagent.tool.ToolSelection;
 import com.example.miniaagent.tool.ToolSelector;
 import com.example.miniaagent.tool.model.CapabilityMetadata;
 import com.example.miniaagent.tool.model.ToolMetadata;
@@ -148,10 +149,14 @@ public class DefaultPipeline implements Pipeline {
 
                     // 4. 两阶段解析 Tool 并执行（ADR-003：先选 Capability，再选 Tool）
                     String action = currentStep.getAction();
-                    Tool tool = resolveToolForStep(action, context);
-                    if (tool == null) {
+                    ResolvedTool resolved = resolveToolForStep(action, context);
+                    if (resolved == null) {
                         throw new RuntimeException("No executable tool for action: " + action);
                     }
+                    Tool tool = resolved.tool();
+                    log.info("步骤 {} 选择工具: {}（来源={}，理由={}）",
+                            currentStep.getName(), resolved.selection().toolId(),
+                            resolved.selection().source(), resolved.selection().reason());
 
                     Object rawResult = tool.execute(toolInput);
 
@@ -180,7 +185,9 @@ public class DefaultPipeline implements Pipeline {
                             rawResult,
                             true,
                             null,
-                            stepDuration
+                            stepDuration,
+                            resolved.selection().reason(),
+                            resolved.selection().source()
                     );
 
                 } catch (Exception e) {
@@ -274,7 +281,7 @@ public class DefaultPipeline implements Pipeline {
      * 1. ToolRegistry.matchCapabilities(action) —— 能力匹配，得到候选 Capability Metadata
      * 2. ToolSelector.selectCapability —— 决策层选择 Capability
      * 3. ToolRegistry.getToolMetadata(capabilityId, action) —— 候选 Tool Metadata
-     * 4. ToolSelector.selectTool —— 决策层选择 Tool
+     * 4. ToolSelector.selectTool —— 决策层选择 Tool（返回 toolId + 理由 + 来源）
      * 5. ToolRegistry.resolveTool —— 定位 Tool 实例，交回 Pipeline 执行
      * <p>
      * 决策层只接收 Metadata，不接触 Tool Java 实例；Tool Registry 不负责决策。
@@ -283,7 +290,7 @@ public class DefaultPipeline implements Pipeline {
      * @param context Agent 运行上下文
      * @return 可执行的 Tool 实例；任一步骤无候选/选择失败返回 null
      */
-    private Tool resolveToolForStep(String action, AgentContext context) {
+    private ResolvedTool resolveToolForStep(String action, AgentContext context) {
         // 阶段一：Action → 候选 Capability（Registry 能力匹配）
         List<CapabilityMetadata> capCandidates = toolRegistry.matchCapabilities(action);
         if (capCandidates.isEmpty()) {
@@ -301,13 +308,24 @@ public class DefaultPipeline implements Pipeline {
             log.warn("能力 {} 下没有可执行工具: {}", capabilityId, action);
             return null;
         }
-        String toolId = toolSelector.selectTool(action, capabilityId, toolCandidates, context);
-        if (toolId == null) {
+        ToolSelection selection = toolSelector.selectTool(action, capabilityId, toolCandidates, context);
+        if (selection == null || selection.toolId() == null || selection.toolId().isBlank()) {
             return null;
         }
 
         // Registry 定位 Tool 实例，交回 Pipeline 执行（ADR-005）
-        return toolRegistry.resolveTool(capabilityId, toolId);
+        Tool tool = toolRegistry.resolveTool(capabilityId, selection.toolId());
+        if (tool == null) {
+            log.warn("工具定位失败: capability={}, tool={}", capabilityId, selection.toolId());
+            return null;
+        }
+        return new ResolvedTool(tool, selection);
+    }
+
+    /**
+     * 步骤解析结果：Tool 实例 + 选择依据（供执行历史记录）
+     */
+    private record ResolvedTool(Tool tool, ToolSelection selection) {
     }
 
     private void publishPlanStepStartedEvent(ExecutionPlan plan, PlanStep step, String traceId) {

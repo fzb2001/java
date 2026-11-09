@@ -57,4 +57,9 @@ public class LlmProperties {
      * LLM 不可用或调用失败时是否回退规则 Planner
      */
     private boolean allowFallback = true;
+
+    /**
+     * 是否启用 LLM 工具选择（关闭后工具选择全部走规则）
+     */
+    private boolean toolSelectionEnabled = true;
 }
