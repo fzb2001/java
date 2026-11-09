@@ -70,8 +70,12 @@ public interface RuntimeLifecycle {
 
     /**
      * 获取当前生命周期阶段
+     * <p>
+     * 阶段状态保存在 AgentContext 中（AP-007），Lifecycle 本身无状态，
+     * 保证单例组件在并发请求下的线程安全。
      *
+     * @param context Agent 运行时上下文
      * @return 当前阶段
      */
-    LifecycleStage getCurrentStage();
+    LifecycleStage getCurrentStage(AgentContext context);
 }

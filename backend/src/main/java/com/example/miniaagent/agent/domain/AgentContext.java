@@ -2,6 +2,7 @@ package com.example.miniaagent.agent.domain;
 
 import com.example.miniaagent.common.enums.State;
 import com.example.miniaagent.planner.model.ExecutionPlan;
+import com.example.miniaagent.runtime.core.lifecycle.LifecycleStage;
 import lombok.Data;
 
 import java.util.HashMap;
@@ -53,6 +54,14 @@ public class AgentContext {
      * 执行状态，取值参考 {@link State} 枚举
      */
     private State state;
+
+    /**
+     * 生命周期阶段，取值参考 {@link LifecycleStage} 枚举
+     * <p>
+     * 阶段状态属于本次执行的状态空间（AP-007），随 AgentContext 逐请求隔离，
+     * 不允许存放在单例组件中（并发请求会互相覆盖）。
+     */
+    private LifecycleStage lifecycleStage = LifecycleStage.INITIALIZED;
 
     /**
      * 执行计划，由 Planner 生成

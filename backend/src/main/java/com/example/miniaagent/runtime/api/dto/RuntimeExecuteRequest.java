@@ -1,5 +1,6 @@
 package com.example.miniaagent.runtime.api.dto;
 
+import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.util.Map;
@@ -15,6 +16,7 @@ public class RuntimeExecuteRequest {
     /**
      * 要执行的 Agent ID
      */
+    @NotNull(message = "agentId 不能为空")
     private Long agentId;
 
     /**

@@ -55,16 +55,16 @@ class DefaultRuntimeLifecycleTest {
     void normalFlow_transitionsStagesAndState() {
         // start
         result = lifecycle.start(agent, context, result);
-        assertEquals(LifecycleStage.STARTED, lifecycle.getCurrentStage());
+        assertEquals(LifecycleStage.STARTED, lifecycle.getCurrentStage(context));
         assertEquals(State.RUNNING, context.getState());
 
         // execute
         result = lifecycle.execute(agent, context, result);
-        assertEquals(LifecycleStage.EXECUTING, lifecycle.getCurrentStage());
+        assertEquals(LifecycleStage.EXECUTING, lifecycle.getCurrentStage(context));
 
         // finish
         result = lifecycle.finish(agent, context, result);
-        assertEquals(LifecycleStage.FINISHED, lifecycle.getCurrentStage());
+        assertEquals(LifecycleStage.FINISHED, lifecycle.getCurrentStage(context));
         assertEquals(State.FINISHED, context.getState());
         assertTrue(result.getSuccess());
     }
@@ -75,7 +75,7 @@ class DefaultRuntimeLifecycleTest {
 
         result = lifecycle.failed(agent, context, result, new RuntimeException("boom"));
 
-        assertEquals(LifecycleStage.FAILED, lifecycle.getCurrentStage());
+        assertEquals(LifecycleStage.FAILED, lifecycle.getCurrentStage(context));
         assertEquals(State.FAILED, context.getState());
         assertFalse(result.getSuccess());
         assertTrue(result.getErrorMessage().contains("boom"));
@@ -83,6 +83,31 @@ class DefaultRuntimeLifecycleTest {
 
     @Test
     void initialState_isInitialized() {
-        assertEquals(LifecycleStage.INITIALIZED, lifecycle.getCurrentStage());
+        assertEquals(LifecycleStage.INITIALIZED, context.getLifecycleStage());
+    }
+
+    @Test
+    void finish_doesNotOverrideFailure() {
+        // 防御契约：失败结果不能被 finish 覆盖成成功
+        result.setSuccess(false);
+        result.setErrorMessage("No executable tool for action: QUERY_METRIC");
+
+        result = lifecycle.finish(agent, context, result);
+
+        assertFalse(result.getSuccess());
+        assertEquals("No executable tool for action: QUERY_METRIC", result.getErrorMessage());
+    }
+
+    @Test
+    void concurrentContexts_areIsolated() {
+        // 两个独立 context 模拟并发请求：Lifecycle 无状态，各自阶段互不干扰
+        AgentContext contextB = new AgentContext();
+        contextB.setConversationId("conv-2");
+        contextB.setState(State.CREATED);
+
+        lifecycle.start(agent, context, result);
+
+        assertEquals(LifecycleStage.STARTED, lifecycle.getCurrentStage(context));
+        assertEquals(LifecycleStage.INITIALIZED, lifecycle.getCurrentStage(contextB));
     }
 }

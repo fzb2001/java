@@ -81,7 +81,11 @@ class DefaultPipelinePlanModeTest {
     void executePlan_runsMetricAnalysisEndToEnd() {
         ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
 
-        RuntimeResult result = pipeline.executePlan(contextAgent(), context, plan);
+        RuntimeResult result = new RuntimeResult();
+        result.setAgentId(1L);
+        result.setConversationId(context.getConversationId());
+        result.setTraceId(context.getTraceId());
+        result = pipeline.executePlan(contextAgent(), context, plan, result);
 
         // 计划与结果状态
         assertTrue(result.getSuccess(), "result.success 应为 true");
@@ -89,6 +93,11 @@ class DefaultPipelinePlanModeTest {
         for (PlanStep step : plan.getSteps()) {
             assertEquals(PlanStepStatus.SUCCESS, step.getStatus(), "步骤应全部 SUCCESS: " + step.getName());
         }
+
+        // P0-2 契约：上游 result 元数据不得因 executePlan 而丢失
+        assertEquals(1L, result.getAgentId());
+        assertEquals(context.getConversationId(), result.getConversationId());
+        assertEquals(context.getTraceId(), result.getTraceId());
 
         // RuntimeData 数据契约
         assertNotNull(context.getRuntimeData().get("serverMetrics"));
@@ -118,7 +127,7 @@ class DefaultPipelinePlanModeTest {
         eventBus.subscribe(ExecutionPlanCompletedEvent.class, e -> planCompleted.incrementAndGet());
 
         ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
-        pipeline.executePlan(contextAgent(), context, plan);
+        pipeline.executePlan(contextAgent(), context, plan, new RuntimeResult());
 
         assertEquals(3, started.get(), "应发布 3 次 PlanStepStartedEvent");
         assertEquals(3, completed.get(), "应发布 3 次 PlanStepCompletedEvent");
@@ -131,7 +140,10 @@ class DefaultPipelinePlanModeTest {
         ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
         plan.getSteps().get(1).setAction("NONEXISTENT_TOOL");
 
-        RuntimeResult result = pipeline.executePlan(contextAgent(), context, plan);
+        RuntimeResult result = new RuntimeResult();
+        result.setAgentId(1L);
+        result.setConversationId(context.getConversationId());
+        result = pipeline.executePlan(contextAgent(), context, plan, result);
 
         assertFalse(result.getSuccess());
         assertEquals(PlanStatus.FAILED, plan.getStatus());
@@ -144,6 +156,30 @@ class DefaultPipelinePlanModeTest {
         assertEquals(2, context.getExecutionHistory().size());
         assertFalse(context.getExecutionHistory().getLastEntry().isSuccess());
         assertNull(result.getData());
+        // 失败路径同样保留上游元数据
+        assertEquals(1L, result.getAgentId());
+        assertEquals(context.getConversationId(), result.getConversationId());
+    }
+
+    @Test
+    void executePlan_emptyPlan_finishesWithoutIndexOutOfBounds() {
+        // B-08: 空计划不应触发 steps.get(-1)
+        ExecutionPlan plan = new ExecutionPlan();
+        plan.setPlanId("empty-plan");
+        plan.setGoal("无步骤计划");
+
+        RuntimeResult result = new RuntimeResult();
+        result.setAgentId(1L);
+        result.setConversationId(context.getConversationId());
+        result.setTraceId(context.getTraceId());
+
+        result = pipeline.executePlan(contextAgent(), context, plan, result);
+
+        assertTrue(result.getSuccess(), "空计划应直接成功完成");
+        assertEquals(PlanStatus.FINISHED, plan.getStatus());
+        assertNull(result.getData());
+        assertEquals(1L, result.getAgentId());
+        assertEquals(context.getTraceId(), result.getTraceId());
     }
 
     private Agent contextAgent() {

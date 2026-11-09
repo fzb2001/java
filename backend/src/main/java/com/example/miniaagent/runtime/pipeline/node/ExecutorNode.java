@@ -63,7 +63,7 @@ public class ExecutorNode implements PipelineNode {
         if (plan != null) {
             // ADR-009 推荐路径：有 ExecutionPlan 时委托 pipeline.executePlan()
             log.info("Found ExecutionPlan ({} steps), delegating to pipeline.executePlan()", plan.getStepCount());
-            result = pipeline.executePlan(agent, context, plan);
+            result = pipeline.executePlan(agent, context, plan, result);
         } else {
             log.info("No ExecutionPlan found, executing default logic via AgentExecutor");
             result = agentExecutor.execute(agent, context, result);

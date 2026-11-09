@@ -33,17 +33,9 @@ import java.util.List;
 public interface Pipeline {
 
     /**
-     * 添加节点到 Pipeline
-     *
-     * @param node 要添加的节点
-     * @return Pipeline 实例，支持链式调用
-     */
-    Pipeline addNode(PipelineNode node);
-
-    /**
      * 获取所有节点列表
      *
-     * @return 节点列表
+     * @return 不可变的节点列表副本，调用方无法反向修改 Pipeline 内部状态
      */
     List<PipelineNode> getNodes();
 
@@ -62,11 +54,15 @@ public interface Pipeline {
      * <p>
      * 按照 ExecutionPlan 描述的步骤，驱动任务执行。
      * V1 阶段采用 Fail-Fast 策略，执行失败立即停止。
+     * <p>
+     * 传入的 result 由调用方持有，Pipeline 只允许 mutate、不允许 replace，
+     * 以保证上游写入的 agentId / conversationId / traceId 等字段不会丢失。
      *
      * @param agent   Agent 定义
      * @param context Agent 运行时上下文
      * @param plan    执行计划
-     * @return 执行结果
+     * @param result  上游传入的执行结果
+     * @return 执行结果（与入参为同一实例）
      */
-    RuntimeResult executePlan(Agent agent, AgentContext context, ExecutionPlan plan);
+    RuntimeResult executePlan(Agent agent, AgentContext context, ExecutionPlan plan, RuntimeResult result);
 }

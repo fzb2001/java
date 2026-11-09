@@ -111,4 +111,20 @@ public class R<T> {
     public static <T> R<T> error(Integer code, String msg) {
         return new R<>(code, msg, null);
     }
+
+    /**
+     * 创建失败响应，带状态码、消息和数据
+     * <p>
+     * 用于失败时仍需回传执行详情（如 RuntimeResult 中的 plan / traceId / 失败步骤）的场景，
+     * 避免前端只剩一条错误文本而丢失诊断信息。
+     *
+     * @param code 错误码
+     * @param msg  错误消息
+     * @param data 错误上下文数据
+     * @param <T>  数据类型
+     * @return 失败响应对象
+     */
+    public static <T> R<T> error(Integer code, String msg, T data) {
+        return new R<>(code, msg, data);
+    }
 }

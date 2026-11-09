@@ -28,7 +28,7 @@ public class AgentExecutor {
      * 第一版执行流程：
      * 1. 开始执行
      * 2. 读取 Context
-     * 3. 打印执行日志
+     * 3. 打印执行日志（上下文与提示词仅 debug 级别，提示词不输出原文）
      * 4. 结束执行
      *
      * @param agent   Agent 定义
@@ -37,23 +37,21 @@ public class AgentExecutor {
      * @return 执行结果
      */
     public RuntimeResult execute(Agent agent, AgentContext context, RuntimeResult result) {
-        log.info("========== Executor Started ==========");
+        log.info("========== 执行器开始 ==========");
 
-        log.info("Loading Context...");
-        log.info("UserInput: {}", context.getUserInput());
-        log.info("ConversationId: {}", context.getConversationId());
-        log.info("Variables: {}", context.getVariables());
-        log.info("State: {}", context.getState());
-        log.info("Context Loaded");
+        log.debug("加载上下文...");
+        log.debug("用户输入: {}", context.getUserInput());
+        log.debug("会话 ID: {}", context.getConversationId());
+        log.debug("变量: {}", context.getVariables());
+        log.debug("状态: {}", context.getState());
 
-        log.info("Reading Agent Definition...");
-        log.info("Agent Name: {}", agent.getName());
-        log.info("Agent Description: {}", agent.getDescription());
-        log.info("System Prompt: {}", agent.getSystemPrompt());
+        log.debug("读取 Agent 定义...");
+        log.info("Agent 名称: {}", agent.getName());
+        log.debug("Agent 描述: {}", agent.getDescription());
+        // 系统提示词属于敏感内容，仅记录长度，不输出原文
+        log.debug("系统提示词长度: {}", agent.getSystemPrompt() == null ? 0 : agent.getSystemPrompt().length());
 
-        log.info("Executing Agent logic...");
-
-        log.info("========== Executor Finished ==========");
+        log.info("========== 执行器结束 ==========");
 
         return result;
     }

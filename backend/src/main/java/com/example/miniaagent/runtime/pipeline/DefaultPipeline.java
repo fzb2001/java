@@ -58,7 +58,8 @@ public class DefaultPipeline implements Pipeline {
     @Autowired
     public DefaultPipeline(List<PipelineNode> nodes, ToolRegistry toolRegistry,
                            ToolSelector toolSelector, EventBus eventBus) {
-        this.nodes = nodes;
+        // 节点在构造期确定（由 Spring 注入），运行期不允许增删，避免并发修改单例状态
+        this.nodes = List.copyOf(nodes);
         this.toolRegistry = toolRegistry;
         this.toolSelector = toolSelector;
         this.eventBus = eventBus;
@@ -66,17 +67,10 @@ public class DefaultPipeline implements Pipeline {
 
     @PostConstruct
     public void init() {
-        log.info("========== Pipeline Initialized ==========");
-        log.info("Total nodes: {}", nodes.size());
-        nodes.forEach(node -> log.info("Registered node: {}", node.getName()));
-        log.info("========== Pipeline Ready ==========");
-    }
-
-    @Override
-    public Pipeline addNode(PipelineNode node) {
-        log.info("Adding node to pipeline: {}", node.getName());
-        nodes.add(node);
-        return this;
+        log.info("========== Pipeline 初始化 ==========");
+        log.info("节点总数: {}", nodes.size());
+        nodes.forEach(node -> log.info("注册节点: {}", node.getName()));
+        log.info("========== Pipeline 就绪 ==========");
     }
 
     @Override
@@ -86,36 +80,38 @@ public class DefaultPipeline implements Pipeline {
 
     @Override
     public RuntimeResult execute(Agent agent, AgentContext context, RuntimeResult result) {
-        log.info("========== Pipeline Started (Node Mode) ==========");
-        log.info("Total nodes: {}", nodes.size());
+        log.info("========== Pipeline 开始执行（节点模式） ==========");
+        log.info("节点总数: {}", nodes.size());
 
         for (int i = 0; i < nodes.size(); i++) {
             PipelineNode node = nodes.get(i);
-            log.info("Executing node [{}/{}]: {}", i + 1, nodes.size(), node.getName());
+            log.info("执行节点 [{}/{}]: {}", i + 1, nodes.size(), node.getName());
 
             try {
                 result = node.execute(agent, context, result);
             } catch (Exception e) {
-                log.error("Error executing node: {}", node.getName(), e);
+                log.error("执行节点失败: {}", node.getName(), e);
                 throw e;
             }
 
-            log.info("Node {} completed", node.getName());
+            log.info("节点执行完成: {}", node.getName());
         }
 
-        log.info("========== Pipeline Finished (Node Mode) ==========");
+        log.info("========== Pipeline 执行结束（节点模式） ==========");
         return result;
     }
 
     @Override
-    public RuntimeResult executePlan(Agent agent, AgentContext context, ExecutionPlan plan) {
-        log.info("========== Pipeline Started (Plan Mode) ==========");
-        log.info("Plan ID: {}, Goal: {}", plan.getPlanId(), plan.getGoal());
-        log.info("Total steps: {}", plan.getStepCount());
+    public RuntimeResult executePlan(Agent agent, AgentContext context, ExecutionPlan plan, RuntimeResult result) {
+        log.info("========== Pipeline 开始执行（计划模式） ==========");
+        log.info("计划 ID: {}，目标: {}", plan.getPlanId(), plan.getGoal());
+        log.info("步骤总数: {}", plan.getStepCount());
 
+        // 复用上游传入的 result（只 mutate 不 replace），保留 agentId / conversationId / traceId
         long startTime = System.currentTimeMillis();
-        RuntimeResult result = new RuntimeResult();
-        result.setStartTime(startTime);
+        if (result.getStartTime() == null) {
+            result.setStartTime(startTime);
+        }
         result.setPlan(plan);
 
         try {
@@ -138,7 +134,7 @@ public class DefaultPipeline implements Pipeline {
                 plan.setStatus(PlanStatus.STEP_EXECUTING);
                 plan.touch();
 
-                log.info("Executing step [{}/{}]: {} ({})", plan.getCurrentStep() + 1, stepCount,
+                log.info("执行步骤 [{}/{}]: {} ({})", plan.getCurrentStep() + 1, stepCount,
                         currentStep.getName(), currentStep.getAction());
 
                 long stepStartTime = System.currentTimeMillis();
@@ -172,7 +168,7 @@ public class DefaultPipeline implements Pipeline {
                     plan.touch();
 
                     long stepDuration = System.currentTimeMillis() - stepStartTime;
-                    log.info("Step {} completed successfully in {}ms", currentStep.getName(), stepDuration);
+                    log.info("步骤 {} 执行成功，耗时 {}ms", currentStep.getName(), stepDuration);
 
                     publishPlanStepCompletedEvent(plan, currentStep, true, rawResult, null, stepDuration, context.getTraceId());
 
@@ -188,7 +184,7 @@ public class DefaultPipeline implements Pipeline {
                     );
 
                 } catch (Exception e) {
-                    log.error("Error executing step: {}", currentStep.getName(), e);
+                    log.error("步骤执行失败: {}", currentStep.getName(), e);
 
                     currentStep.setStatus(PlanStepStatus.FAILED);
                     currentStep.setErrorMessage(e.getMessage());
@@ -219,7 +215,7 @@ public class DefaultPipeline implements Pipeline {
 
                     publishExecutionPlanCompletedEvent(plan, false, null, e.getMessage(), totalDuration, context.getTraceId());
 
-                    log.info("========== Pipeline Finished with Error ==========");
+                    log.warn("========== Pipeline 执行失败 ==========");
                     return result;
                 }
             }
@@ -227,9 +223,12 @@ public class DefaultPipeline implements Pipeline {
             // 所有步骤执行完成
             plan.setStatus(PlanStatus.FINISHED);
             // 将最后一步的输出（如最终报告）写入 plan.result，使 RuntimeResult.data 有意义
-            PlanStep lastStep = plan.getSteps().get(stepCount - 1);
-            if (lastStep != null && lastStep.getOutputKey() != null && !lastStep.getOutputKey().isEmpty()) {
-                plan.setResult(context.getRuntimeData().get(lastStep.getOutputKey()));
+            // B-08: 空计划（stepCount == 0）没有 lastStep，直接完成，避免 get(-1) 越界
+            if (stepCount > 0) {
+                PlanStep lastStep = plan.getSteps().get(stepCount - 1);
+                if (lastStep != null && lastStep.getOutputKey() != null && !lastStep.getOutputKey().isEmpty()) {
+                    plan.setResult(context.getRuntimeData().get(lastStep.getOutputKey()));
+                }
             }
             plan.touch();
             result.setSuccess(true);
@@ -242,11 +241,11 @@ public class DefaultPipeline implements Pipeline {
 
             publishExecutionPlanCompletedEvent(plan, true, plan.getResult(), null, totalDuration, context.getTraceId());
 
-            log.info("========== Pipeline Finished Successfully ==========");
-            log.info("Total duration: {}ms", totalDuration);
+            log.info("========== Pipeline 执行成功 ==========");
+            log.info("总耗时: {}ms", totalDuration);
 
         } catch (Exception e) {
-            log.error("Error executing plan: {}", plan.getPlanId(), e);
+            log.error("计划执行失败: {}", plan.getPlanId(), e);
             plan.setStatus(PlanStatus.FAILED);
             plan.touch();
             result.setSuccess(false);
@@ -288,7 +287,7 @@ public class DefaultPipeline implements Pipeline {
         // 阶段一：Action → 候选 Capability（Registry 能力匹配）
         List<CapabilityMetadata> capCandidates = toolRegistry.matchCapabilities(action);
         if (capCandidates.isEmpty()) {
-            log.warn("No capability matches action: {}", action);
+            log.warn("没有匹配的能力: {}", action);
             return null;
         }
         String capabilityId = toolSelector.selectCapability(action, capCandidates, context);
@@ -299,7 +298,7 @@ public class DefaultPipeline implements Pipeline {
         // 阶段二：Capability 内 → 候选 Tool（Registry 提供 Metadata，决策层选择）
         List<ToolMetadata> toolCandidates = toolRegistry.getToolMetadata(capabilityId, action);
         if (toolCandidates.isEmpty()) {
-            log.warn("No tool for action: {} in capability: {}", action, capabilityId);
+            log.warn("能力 {} 下没有可执行工具: {}", capabilityId, action);
             return null;
         }
         String toolId = toolSelector.selectTool(action, capabilityId, toolCandidates, context);
@@ -315,7 +314,7 @@ public class DefaultPipeline implements Pipeline {
         try {
             eventBus.publish(new PlanStepStartedEvent(plan.getPlanId(), step, traceId));
         } catch (Exception e) {
-            log.warn("Failed to publish PlanStepStartedEvent", e);
+            log.warn("发布 PlanStepStartedEvent 失败", e);
         }
     }
 
@@ -324,7 +323,7 @@ public class DefaultPipeline implements Pipeline {
         try {
             eventBus.publish(new PlanStepCompletedEvent(plan.getPlanId(), step, success, result, errorMessage, duration, traceId));
         } catch (Exception e) {
-            log.warn("Failed to publish PlanStepCompletedEvent", e);
+            log.warn("发布 PlanStepCompletedEvent 失败", e);
         }
     }
 
@@ -333,7 +332,7 @@ public class DefaultPipeline implements Pipeline {
         try {
             eventBus.publish(new ExecutionPlanCompletedEvent(plan, success, result, errorMessage, duration, traceId));
         } catch (Exception e) {
-            log.warn("Failed to publish ExecutionPlanCompletedEvent", e);
+            log.warn("发布 ExecutionPlanCompletedEvent 失败", e);
         }
     }
 }
