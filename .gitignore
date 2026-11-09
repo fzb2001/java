@@ -56,3 +56,12 @@ Thumbs.db
 # Node.js
 node_modules/
 npm-debug.log
+
+# Frontend build output
+frontend/dist/
+
+# Backend build output
+backend/target/
+
+# Local assistant workspace data (memory / caches)
+.workbuddy/
