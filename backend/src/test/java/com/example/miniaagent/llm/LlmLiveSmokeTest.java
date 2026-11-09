@@ -45,7 +45,8 @@ class LlmLiveSmokeTest {
         properties.setModel(model);
         properties.setMaxTokens(512);
         properties.setTimeoutMs(30000);
-        properties.setAllowFallback(true);
+        // 联调时关闭回退：模型输出不合法要暴露出来，而不是被规则 Planner 掩盖
+        properties.setAllowFallback(false);
 
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(10000);
@@ -63,6 +64,12 @@ class LlmLiveSmokeTest {
                 .build());
         assertNotNull(response.getContent());
         assertFalse(response.getContent().isBlank());
+
+        String preview = response.getContent().replaceAll("\\s+", " ").trim();
+        preview = preview.substring(0, Math.min(120, preview.length()));
+        System.out.println("LIVE_CHAT model=" + response.getModel()
+                + " len=" + response.getContent().length()
+                + " preview=" + preview);
 
         ActionCatalog catalog = () -> List.of(
                 new ActionDescriptor("QUERY_METRIC", "查询服务器 CPU/内存/磁盘指标"),
