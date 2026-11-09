@@ -1,0 +1,97 @@
+package com.example.miniaagent.llm;
+
+import com.example.miniaagent.agent.domain.Agent;
+import com.example.miniaagent.agent.domain.AgentContext;
+import com.example.miniaagent.llm.planner.LlmPlanner;
+import com.example.miniaagent.llm.planner.PlanResponseParser;
+import com.example.miniaagent.planner.core.DefaultPlanner;
+import com.example.miniaagent.planner.model.ExecutionPlan;
+import com.example.miniaagent.planner.port.ActionCatalog;
+import com.example.miniaagent.planner.port.ActionDescriptor;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * LLM 联调冒烟测试（默认跳过）
+ * <p>
+ * 仅在设置了环境变量 LLM_API_KEY 时执行，用于验证：
+ * - 端点连通性与鉴权
+ * - OpenAI 兼容响应解析
+ * - LlmPlanner 能生成合法计划
+ * <p>
+ * CI 不注入该变量，因此不会产生网络依赖。
+ */
+@EnabledIfEnvironmentVariable(named = "LLM_API_KEY", matches = ".+")
+class LlmLiveSmokeTest {
+
+    @Test
+    void realProvider_canChatAndPlan() {
+        String baseUrl = env("LLM_BASE_URL", "http://llm.diswdata.com:9220/zen/v1");
+        String model = env("LLM_MODEL", "deepseek-flash");
+
+        LlmProperties properties = new LlmProperties();
+        properties.setEnabled(true);
+        properties.setBaseUrl(baseUrl);
+        properties.setApiKey(System.getenv("LLM_API_KEY"));
+        properties.setModel(model);
+        properties.setMaxTokens(512);
+        properties.setTimeoutMs(30000);
+        properties.setAllowFallback(true);
+
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(10000);
+        requestFactory.setReadTimeout(30000);
+        LlmClient client = new OpenAiCompatibleClient(
+                RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build(),
+                properties,
+                new ObjectMapper());
+
+        LlmResponse response = client.chat(LlmRequest.builder()
+                .model(model)
+                .messages(List.of(LlmMessage.user("只输出 JSON，内容为 {\"ok\":true}")))
+                .temperature(0.0D)
+                .maxTokens(64)
+                .build());
+        assertNotNull(response.getContent());
+        assertFalse(response.getContent().isBlank());
+
+        ActionCatalog catalog = () -> List.of(
+                new ActionDescriptor("QUERY_METRIC", "查询服务器 CPU/内存/磁盘指标"),
+                new ActionDescriptor("ANALYZE_METRIC", "根据阈值分析指标是否异常"),
+                new ActionDescriptor("GENERATE_REPORT", "根据指标与分析结论生成文本报告"));
+
+        LlmPlanner planner = new LlmPlanner(
+                client, properties, new PlanResponseParser(new ObjectMapper()),
+                catalog, new DefaultPlanner());
+
+        Agent agent = new Agent();
+        agent.setId(1L);
+        agent.setName("服务器监控Agent");
+        agent.setDescription("分析服务器指标异常并生成报告");
+        AgentContext context = new AgentContext();
+        context.setConversationId("conv-live");
+        context.setUserInput("分析 server-001 的 CPU 异常并生成报告");
+
+        ExecutionPlan plan = planner.generatePlan(agent, context);
+        assertTrue(plan.getStepCount() > 0);
+
+        System.out.println("LIVE_PLAN model=" + model
+                + " steps=" + plan.getStepCount()
+                + " name=" + plan.getName()
+                + " actions=" + plan.getSteps().stream().map(step -> step.getAction()).toList());
+    }
+
+    private String env(String key, String defaultValue) {
+        String value = System.getenv(key);
+        return value == null || value.isBlank() ? defaultValue : value;
+    }
+}
