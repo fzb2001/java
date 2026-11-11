@@ -54,6 +54,10 @@ app:
     allow-fallback: true
     # 是否启用 LLM 工具选择（候选唯一时自动短路，不产生调用）
     tool-selection-enabled: ${LLM_TOOL_SELECTION_ENABLED:true}
+  # 会话记忆：窗口只截断、不摘要
+  memory:
+    window-size: ${MEMORY_WINDOW_SIZE:10}
+    title-max-length: 30
 
 logging:
   level:

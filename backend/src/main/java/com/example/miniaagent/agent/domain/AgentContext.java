@@ -5,7 +5,9 @@ import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.runtime.core.lifecycle.LifecycleStage;
 import lombok.Data;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -97,6 +99,14 @@ public class AgentContext {
      * 调用来源，如 "WEB" / "API" / "CRON"
      */
     private String source;
+
+    /**
+     * 本次执行可见的历史窗口（由 MemoryLoadNode 填充，供 Planner 组装提示词）
+     * <p>
+     * 注意：这不是「会话存储」，只是执行期的只读快照；
+     * 会话事实存放在 chat_message 表，由 Memory 模块负责读写。
+     */
+    private List<ConversationTurn> conversationHistory = new ArrayList<>();
 
     /**
      * 获取变量值
