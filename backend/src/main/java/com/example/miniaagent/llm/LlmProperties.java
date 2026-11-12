@@ -62,4 +62,12 @@ public class LlmProperties {
      * 是否启用 LLM 工具选择（关闭后工具选择全部走规则）
      */
     private boolean toolSelectionEnabled = true;
+
+    /**
+     * 拼进提示词的历史对话字符预算（超出时丢弃最旧的消息；<=0 表示不带历史）
+     * <p>
+     * Memory 窗口按条数截断，这里按字符数再兜一层：
+     * 一条报告可能几百字，10 条历史足以把小模型的上下文挤满并拖慢推理。
+     */
+    private int historyMaxChars = 1200;
 }

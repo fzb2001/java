@@ -2,6 +2,7 @@ package com.example.miniaagent.llm.planner;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
+import com.example.miniaagent.agent.domain.ConversationTurn;
 import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.llm.LlmProperties;
 import com.example.miniaagent.llm.LlmRequest;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -121,6 +123,80 @@ class LlmPlannerTest {
         assertEquals("服务器指标分析计划", plan.getName());
         assertEquals(3, plan.getStepCount());
         assertEquals("$.serverMetrics", plan.getSteps().get(1).getInputMapping().get("metrics"));
+    }
+
+    /**
+     * 第二轮请求必须带上第一轮的问答，模型才能理解"那它呢"这类指代
+     */
+    @Test
+    void generatePlan_includesConversationHistory() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        AgentContext context = context();
+        context.setConversationHistory(List.of(
+                new ConversationTurn("user", "帮我看看 server-003 的内存"),
+                new ConversationTurn("assistant", "内存 88%，WARNING")));
+        context.setUserInput("那它的磁盘呢");
+
+        planner.generatePlan(agent(), context);
+
+        String userPrompt = client.lastRequest.getMessages().get(1).getContent();
+        assertTrue(userPrompt.contains("历史对话"), "应带历史段落");
+        assertTrue(userPrompt.contains("用户: 帮我看看 server-003 的内存"), "应包含上一轮用户消息");
+        assertTrue(userPrompt.contains("助手: 内存 88%，WARNING"), "应包含上一轮回答");
+        assertTrue(userPrompt.indexOf("历史对话") < userPrompt.indexOf("用户请求"),
+                "历史应排在当前请求之前");
+    }
+
+    @Test
+    void generatePlan_withoutHistory_keepsPromptUnchanged() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+
+        planner.generatePlan(agent(), context());
+
+        String userPrompt = client.lastRequest.getMessages().get(1).getContent();
+        assertFalse(userPrompt.contains("历史对话"), "无历史时不应出现历史段落（行为与改造前一致）");
+    }
+
+    /**
+     * 预算不足时保留最近的消息，丢弃最旧的
+     */
+    @Test
+    void generatePlan_historyOverBudget_dropsOldest() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmProperties properties = properties(true);
+        properties.setHistoryMaxChars(40);
+        LlmPlanner planner = new LlmPlanner(client, properties, parser(), catalog, new DefaultPlanner());
+        AgentContext context = context();
+        context.setConversationHistory(List.of(
+                new ConversationTurn("user", "很久以前的问题：查一下 server-001 的 CPU"),
+                new ConversationTurn("user", "最近的问题：那 server-003 呢")));
+
+        planner.generatePlan(agent(), context);
+
+        String userPrompt = client.lastRequest.getMessages().get(1).getContent();
+        assertTrue(userPrompt.contains("最近的问题"), "应保留最新消息");
+        assertFalse(userPrompt.contains("很久以前的问题"), "超预算时应丢弃最旧的消息");
+    }
+
+    /**
+     * 历史只作为用户消息里的一段文本，不能变成 assistant 消息，
+     * 否则小模型会模仿散文式回答而破坏"只输出 JSON"的约定
+     */
+    @Test
+    void generatePlan_historyIsNotInjectedAsAssistantMessage() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        AgentContext context = context();
+        context.setConversationHistory(List.of(
+                new ConversationTurn("assistant", "上一轮的报告内容")));
+
+        planner.generatePlan(agent(), context);
+
+        assertTrue(client.lastRequest.getMessages().stream()
+                        .noneMatch(message -> "assistant".equals(message.getRole())),
+                "不应把历史伪装成 assistant 消息");
     }
 
     private LlmProperties properties(boolean enabled) {

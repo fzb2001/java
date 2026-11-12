@@ -54,6 +54,8 @@ app:
     allow-fallback: true
     # 是否启用 LLM 工具选择（候选唯一时自动短路，不产生调用）
     tool-selection-enabled: ${LLM_TOOL_SELECTION_ENABLED:true}
+    # 拼进提示词的历史对话字符预算（超出丢弃最旧；<=0 表示不带历史）
+    history-max-chars: ${LLM_HISTORY_MAX_CHARS:1200}
   # 会话记忆：窗口只截断、不摘要
   memory:
     window-size: ${MEMORY_WINDOW_SIZE:10}

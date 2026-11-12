@@ -2,6 +2,7 @@ package com.example.miniaagent.llm.planner;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
+import com.example.miniaagent.agent.domain.ConversationTurn;
 import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.llm.LlmException;
 import com.example.miniaagent.llm.LlmMessage;
@@ -18,6 +19,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 
@@ -27,6 +30,9 @@ import java.util.Map;
  * 设计要点：
  * - 默认 {@link Primary}，但未启用 / 未配置 / 调用失败时自动回退 {@link com.example.miniaagent.planner.core.DefaultPlanner}
  * - 只让模型输出 action 标识，不暴露 Tool 实例（ADR-004）
+ * - 提示词携带 action 的参数契约，并在解析阶段校验 inputMapping（ADR-006）
+ * - 注入 {@link AgentContext#getConversationHistory()}（由 MemoryLoadNode 加载），
+ *   让模型理解"那它呢""再查一次"这类省略与指代
  * - 输出必须通过 {@link PlanResponseParser} 的契约校验，避免"看起来能跑"的脏计划
  * - 失败绝不阻断执行：保证 Demo 与 CI 在无网络、无 Key 时仍可用
  */
@@ -39,6 +45,11 @@ public class LlmPlanner implements Planner {
      * 单行展示的 schema 条目上限：深度版输出字段较多，全量塞进提示词会挤占小模型上下文
      */
     private static final int MAX_SCHEMA_FIELDS_PER_LINE = 12;
+
+    /**
+     * 单条历史消息的最大字符数：报告动辄数百字，截断只保留开头结论
+     */
+    private static final int MAX_SINGLE_HISTORY_MESSAGE_CHARS = 200;
 
     private final LlmClient llmClient;
     private final LlmProperties properties;
@@ -195,12 +206,73 @@ public class LlmPlanner implements Planner {
         StringBuilder prompt = new StringBuilder(256);
         prompt.append("Agent 名称: ").append(safe(agent.getName())).append('\n')
                 .append("Agent 描述: ").append(safe(agent.getDescription())).append('\n')
-                .append("系统提示词: ").append(safe(agent.getSystemPrompt())).append('\n')
-                .append("用户请求: ").append(safe(context.getUserInput())).append('\n');
+                .append("系统提示词: ").append(safe(agent.getSystemPrompt())).append('\n');
+
+        String history = formatHistory(context.getConversationHistory(), properties.getHistoryMaxChars());
+        if (StringUtils.hasText(history)) {
+            prompt.append("历史对话（帮助理解指代与省略，不要直接回复这些内容）：\n")
+                    .append(history).append('\n');
+        }
+
+        prompt.append("用户请求: ").append(safe(context.getUserInput())).append('\n');
         if (context.getVariables() != null && !context.getVariables().isEmpty()) {
             prompt.append("额外变量: ").append(context.getVariables()).append('\n');
         }
         return prompt.toString();
+    }
+
+    /**
+     * 渲染历史对话
+     * <p>
+     * 两个取舍：
+     * - **不塞成 assistant 消息**：历史里的 assistant 是散文式报告，放进消息列表会让小模型
+     *   模仿它而破坏"只输出 JSON"的约定，因此只作为用户消息里的一段文本。
+     * - **从最新往回取**：预算不够时优先保留最近几轮，再恢复正序，保证"刚才说了什么"一定在。
+     *
+     * @param history  会话历史（时间正序）
+     * @param maxChars 字符预算，<=0 表示不带历史
+     * @return 形如 "用户: …\n助手: …" 的文本；无内容时返回空串
+     */
+    private String formatHistory(List<ConversationTurn> history, int maxChars) {
+        if (history == null || history.isEmpty() || maxChars <= 0) {
+            return "";
+        }
+        Deque<String> lines = new ArrayDeque<>();
+        int used = 0;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            ConversationTurn turn = history.get(i);
+            if (turn == null || !StringUtils.hasText(turn.content())) {
+                continue;
+            }
+            String line = roleLabel(turn.role()) + ": " + clip(turn.content());
+            if (used + line.length() > maxChars && !lines.isEmpty()) {
+                break;
+            }
+            lines.addFirst(line);
+            used += line.length() + 1;
+        }
+        return String.join("\n", lines);
+    }
+
+    private String roleLabel(String role) {
+        if ("user".equalsIgnoreCase(role)) {
+            return "用户";
+        }
+        if ("assistant".equalsIgnoreCase(role)) {
+            return "助手";
+        }
+        return role == null ? "未知" : role;
+    }
+
+    /**
+     * 单条消息压成一行并截断：报告里的换行与缩进对规划没有价值，只会浪费预算
+     */
+    private String clip(String content) {
+        String text = content.replaceAll("\\s+", " ").trim();
+        if (text.length() <= MAX_SINGLE_HISTORY_MESSAGE_CHARS) {
+            return text;
+        }
+        return text.substring(0, MAX_SINGLE_HISTORY_MESSAGE_CHARS) + "…";
     }
 
     private String safe(String value) {
