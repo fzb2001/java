@@ -88,11 +88,17 @@ Memory 通过两个 Pipeline 节点接入，而不是塞进 Controller（ADR-003
 ```text
 RuntimeController
   └─ DefaultPipeline.executePlan
-       ├─ MemoryLoadNode   @Order(0)   ← 读：最近 N 条 → AgentContext.conversationHistory
+       ├─ MemoryLoadNode   @Order(0)   ← 读：最近 N 条 → conversationHistory
+       │                                 并把会话事实 serverId 写入 RuntimeData
        ├─ PlannerNode      @Order(1)   ← Planner 组装提示词时读取历史
        ├─ ExecutorNode     @Order(2)   ← 执行计划
-       └─ MemoryPersistNode @Order(3)  ← 写：落 user 消息 + assistant 结论
+       ├─ ResponderNode    @Order(3)   ← 模型作答（ADR-007）
+       └─ MemoryPersistNode @Order(4)  ← 写：落 user 消息 + assistant 结论
 ```
+
+> 事实携带：`RuntimeData` 是执行级的，上一轮的结果不会自动带过来，而模型习惯写
+> `"serverId":"$.serverId"`。`MemoryLoadNode` 会优先从本轮输入、其次从历史里提取
+> `server-\w+` 放进 `RuntimeData.serverId`，避免追问时静默退回默认服务器（ADR-007）。
 
 **为什么用节点而不是 Controller**
 
