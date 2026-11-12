@@ -1,146 +1,268 @@
 <template>
-  <div class="chat-page">
-    <!-- 左侧：对话管理 -->
+  <div class="app-shell" :class="{ 'sidebar-open': sidebarOpen }">
+    <div class="scrim" @click="sidebarOpen = false"></div>
+
+    <!-- ============ 左侧：会话列表 ============ -->
     <aside class="sidebar">
-      <div class="sidebar-header">
-        <span class="logo">◆</span>
-        <span class="app-name">Mini Agent</span>
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M12 3l7 9-7 9-7-9z" fill="#fff" opacity="0.95" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Mini Agent</span>
+          <span class="brand-sub">Runtime Console</span>
+        </div>
       </div>
 
-      <button class="new-chat-btn" @click="newConversation">
-        <span class="plus-icon">✚</span>
+      <button class="new-chat" type="button" @click="newConversation">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
         新建对话
       </button>
 
-      <div class="conv-list">
-        <div
-          v-for="conv in chat.conversations"
-          :key="conv.id"
-          class="conv-item"
-          :class="{ active: conv.id === chat.activeId }"
-          @click="chat.select(conv.id)"
-        >
-          <span class="conv-title">{{ conv.title }}</span>
-          <button
-            class="conv-delete"
-            title="删除对话"
-            @click.stop="removeConversation(conv.id)"
-          >
-            ✕
-          </button>
-        </div>
+      <div class="section-label">
+        <span>对话</span>
+        <span class="section-count">{{ chat.conversations.length }}</span>
       </div>
 
-      <div class="sidebar-footer">
-        <span class="footer-text">对话保存在本地浏览器</span>
+      <nav class="conv-list">
+        <button
+          v-for="conv in chat.conversations"
+          :key="conv.id"
+          type="button"
+          class="conv-item"
+          :class="{ active: conv.id === chat.activeId }"
+          @click="openConversation(conv.id)"
+        >
+          <span class="conv-title">{{ conv.title }}</span>
+          <span class="conv-del" title="删除对话" @click.stop="removeConversation(conv.id)">
+            <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6L6 18"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </span>
+        </button>
+        <p v-if="!chat.conversations.length" class="conv-empty">还没有对话，点击上方新建</p>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="status-row">
+          <span class="status-dot" :class="online ? 'is-online' : 'is-offline'"></span>
+          <span>{{ online ? '后端已连接' : '后端未连接' }}</span>
+        </div>
+        <div class="user-row">
+          <span class="avatar-mini">{{ userInitial }}</span>
+          <span class="user-id" :title="userId">{{ userId }}</span>
+        </div>
       </div>
     </aside>
 
-    <!-- 右侧：聊天主区域 -->
-    <div class="chat-main">
-      <!-- 顶部栏 -->
-      <header class="chat-header">
-        <span class="header-title">{{ currentTitle }}</span>
-        <el-select
-          v-model="selectedAgentId"
-          size="small"
-          placeholder="选择 Agent"
-          class="agent-select"
-          :loading="agentLoading"
-        >
-          <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
-        </el-select>
-        <!-- 列表为空时由用户显式初始化，避免多标签页隐式并发创建重复 Agent -->
-        <el-button
-          v-if="!agents.length && !agentLoading"
-          size="small"
-          type="primary"
-          @click="createDefaultAgent"
-        >
-          初始化默认 Agent
-        </el-button>
+    <!-- ============ 右侧：对话主区 ============ -->
+    <main class="workspace">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" type="button" @click="sidebarOpen = true">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path
+              d="M4 7h16M4 12h16M4 17h16"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+
+        <div class="title-block">
+          <h1 :title="currentTitle">{{ currentTitle }}</h1>
+          <p>{{ subtitle }}</p>
+        </div>
+
+        <div class="top-actions">
+          <span v-if="syncing" class="sync-chip">
+            <span class="sync-spinner"></span>
+            同步历史
+          </span>
+          <el-select
+            v-model="selectedAgentId"
+            size="small"
+            placeholder="选择 Agent"
+            class="agent-select"
+            :loading="agentLoading"
+          >
+            <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
+          </el-select>
+          <!-- 列表为空时由用户显式初始化，避免多标签页隐式并发创建重复 Agent -->
+          <el-button
+            v-if="!agents.length && !agentLoading"
+            size="small"
+            type="primary"
+            @click="createDefaultAgent"
+          >
+            初始化 Agent
+          </el-button>
+        </div>
       </header>
 
-      <!-- 消息区 -->
-      <main class="chat-body" ref="bodyRef">
-        <div class="messages" v-if="currentMessages.length">
-          <div v-for="(m, i) in currentMessages" :key="i" class="message-row" :class="m.role">
-            <div class="message-avatar" :class="m.role">
-              {{ m.role === 'user' ? '我' : 'AI' }}
+      <section ref="bodyRef" class="thread">
+        <div v-if="currentMessages.length" class="thread-inner">
+          <article
+            v-for="(m, i) in currentMessages"
+            :key="m.id ?? 'local-' + i"
+            class="msg"
+            :class="m.role"
+          >
+            <div class="msg-avatar" :class="m.role">
+              {{ m.role === 'user' ? userInitial : 'AI' }}
             </div>
-            <div class="message-content">
-              <div class="bubble" :class="m.role">
-                <template v-if="m.role === 'assistant'">
-                  <div v-if="m.loading" class="thinking">
+
+            <div class="msg-main" :class="{ 'has-report': m.role === 'assistant' && isReport(m.content) }">
+              <template v-if="m.role === 'assistant'">
+                <div v-if="m.loading" class="bubble assistant">
+                  <div class="thinking">
                     <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-                    <span class="thinking-text">正在分析…</span>
+                    <span class="thinking-text">Agent 正在规划并执行…</span>
                   </div>
-                  <pre v-else class="assistant-text">{{ m.content }}</pre>
-                  <div v-if="m.meta" class="meta">{{ m.meta }}</div>
-                </template>
-                <template v-else>{{ m.content }}</template>
+                </div>
+                <ReportCard v-else-if="isReport(m.content)" :content="m.content" />
+                <div v-else class="bubble assistant" :class="{ 'is-failed': m.failed }">
+                  <p class="plain">{{ m.content }}</p>
+                </div>
+              </template>
+
+              <div v-else class="bubble user">{{ m.content }}</div>
+
+              <div v-if="!m.loading" class="msg-foot">
+                <span v-if="m.failed" class="chip is-danger">失败</span>
+                <span v-if="m.duration" class="chip">{{ m.duration }} ms</span>
+                <span v-if="m.planStatus" class="chip">计划 {{ m.planStatus }}</span>
+                <button
+                  v-if="m.traceId"
+                  type="button"
+                  class="chip is-action"
+                  :title="'点击复制 traceId：' + m.traceId"
+                  @click="copy(m.traceId)"
+                >
+                  trace {{ m.traceId.slice(0, 8) }}
+                </button>
+                <span v-if="m.createTime" class="chip is-quiet">{{ formatTime(m.createTime) }}</span>
               </div>
             </div>
+          </article>
+        </div>
+
+        <div v-else class="welcome">
+          <div class="welcome-mark">
+            <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+              <path d="M12 3l7 9-7 9-7-9z" fill="#fff" opacity="0.95" />
+            </svg>
+          </div>
+          <h2>开始一次 Agent 执行</h2>
+          <p>描述你的运维问题，Agent 会自动规划步骤、选择工具并生成报告。</p>
+          <div class="suggestions">
+            <button
+              v-for="s in suggestions"
+              :key="s"
+              type="button"
+              class="suggestion"
+              @click="useSuggestion(s)"
+            >
+              {{ s }}
+            </button>
           </div>
         </div>
-        <div v-else class="empty-state">
-          <div class="empty-icon">◆</div>
-          <p class="empty-title">你好，我是 Mini Agent 助手</p>
-          <p class="empty-sub">试着问我：「分析服务器 CPU 异常，生成报告」</p>
-        </div>
-      </main>
+      </section>
 
-      <!-- 输入区 -->
-      <footer class="chat-footer">
-        <div class="input-box">
+      <footer class="composer">
+        <div class="composer-box">
           <textarea
+            ref="inputRef"
             v-model="draft"
-            class="chat-input"
+            class="composer-input"
             rows="1"
-            placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+            placeholder="描述你的需求，Agent 会规划并执行"
             :disabled="sending"
             @keydown.enter.exact.prevent="send"
             @keydown.shift.enter.prevent="draft += '\n'"
           ></textarea>
-          <button class="send-btn" :disabled="sending || !draft.trim()" @click="send">
+          <button
+            class="send-btn"
+            type="button"
+            :disabled="sending || !draft.trim()"
+            :title="sending ? '执行中' : '发送'"
+            @click="send"
+          >
             <span v-if="sending" class="spinner"></span>
-            <span v-else class="send-icon">➤</span>
+            <svg v-else viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path
+                d="M5 12h13M12 5l7 7-7 7"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
           </button>
         </div>
-        <p class="footer-note">Mini Agent Runtime · Agent 自动规划执行并生成报告</p>
+        <div class="composer-hint">
+          <span>Enter 发送 · Shift + Enter 换行</span>
+          <span>{{ sending ? '执行中，请稍候' : '消息会自动同步到服务端' }}</span>
+        </div>
       </footer>
-    </div>
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { listAgents, createAgent, runtimeExecute } from '@/api'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createAgent, listAgents, runtimeExecute } from '@/api'
 import { useChatStore } from '@/stores/chat'
 import type { Agent, RuntimeResult } from '@/types'
+import ReportCard from '@/components/ReportCard.vue'
 
 const chat = useChatStore()
 
 /** 当前用户 ID，通过环境变量配置，避免硬编码 */
-const CURRENT_USER_ID = import.meta.env.VITE_USER_ID || 'web-user'
+const userId = import.meta.env.VITE_USER_ID || 'web-user'
+const userInitial = userId.slice(0, 1).toUpperCase()
 
 /** 空列表时用于初始化的默认 Agent */
 const DEFAULT_AGENT = {
   name: '服务器监控Agent',
-  description: '分析服务器CPU/内存异常并生成报告',
+  description: '分析服务器 CPU / 内存异常并生成报告',
   systemPrompt: '你是一个服务器运维助手，负责分析服务器指标异常'
 }
+
+const suggestions = [
+  '分析 server-001 的 CPU 异常并生成报告',
+  '全面体检 server-003，重点看内存和磁盘',
+  '查一下 server-002 现在的负载情况'
+]
 
 const agents = ref<Agent[]>([])
 const agentLoading = ref(false)
 const selectedAgentId = ref<number | null>(null)
 const draft = ref('')
 const sending = ref(false)
+const syncing = ref(false)
+const online = ref(false)
+const sidebarOpen = ref(false)
 const bodyRef = ref<HTMLElement | null>(null)
+const inputRef = ref<HTMLTextAreaElement | null>(null)
 
 const currentMessages = computed(() => chat.active?.messages || [])
 const currentTitle = computed(() => chat.active?.title || 'Mini Agent')
+const subtitle = computed(() => {
+  if (syncing.value) return '正在同步服务端历史…'
+  const count = currentMessages.value.length
+  return count ? `${count} 条消息` : '新会话'
+})
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -149,18 +271,60 @@ const scrollToBottom = async () => {
   }
 }
 
-// 切换对话后滚动到底部
+const resizeInput = async () => {
+  await nextTick()
+  const el = inputRef.value
+  if (!el) return
+  // 空内容回到单行高度，避免窄屏下 placeholder 换行被裁切
+  if (!el.value) {
+    el.style.height = 'auto'
+    return
+  }
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+}
+
 watch(() => chat.activeId, scrollToBottom)
+watch(draft, resizeInput)
+
+/** 是否是结构化报告（后端 GenerateReportTool 以分隔线开头） */
+const isReport = (content: string) =>
+  /^\s*={5,}/.test(content) || content.includes('服务器指标分析报告')
+
+function formatTime(iso?: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+async function copy(text?: string) {
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.warning('浏览器不允许访问剪贴板')
+  }
+}
 
 const loadAgents = async () => {
   agentLoading.value = true
   try {
     const res = await listAgents()
     agents.value = res.data.data || []
-    if (agents.value.length) {
+    online.value = true
+    // 优先沿用会话记录的 Agent，其次第一个
+    const remembered = chat.active?.agentId
+    if (remembered && agents.value.some((a) => a.id === remembered)) {
+      selectedAgentId.value = remembered
+    } else if (agents.value.length) {
       selectedAgentId.value = agents.value[0].id
     }
   } catch {
+    online.value = false
     ElMessage.error('无法连接后端服务，请确认后端已启动')
   } finally {
     agentLoading.value = false
@@ -175,6 +339,7 @@ const createDefaultAgent = async () => {
     const created = await createAgent(DEFAULT_AGENT)
     agents.value = [created.data.data]
     selectedAgentId.value = created.data.data.id
+    online.value = true
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '创建默认 Agent 失败')
   } finally {
@@ -182,158 +347,294 @@ const createDefaultAgent = async () => {
   }
 }
 
+/** 从服务端补齐当前会话历史；失败时保留本地缓存，不打断使用 */
+const syncActive = async () => {
+  if (!chat.active) return
+  syncing.value = true
+  const result = await chat.syncFromServer()
+  syncing.value = false
+  if (result === 'synced') scrollToBottom()
+}
+
+const openConversation = async (id: string) => {
+  chat.select(id)
+  sidebarOpen.value = false
+  const conv = chat.conversations.find((c) => c.id === id)
+  if (conv?.agentId && agents.value.some((a) => a.id === conv.agentId)) {
+    selectedAgentId.value = conv.agentId
+  }
+  await syncActive()
+}
+
 const newConversation = () => {
-  chat.createConversation()
+  chat.createConversation(selectedAgentId.value ?? undefined)
+  sidebarOpen.value = false
   scrollToBottom()
 }
 
-const removeConversation = (id: string) => {
+const removeConversation = async (id: string) => {
+  try {
+    await ElMessageBox.confirm(
+      '删除后本地会话记录会移除，服务端已保存的消息仍会保留（暂不提供删除接口）。',
+      '删除对话',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
   chat.deleteConversation(id)
   scrollToBottom()
+}
+
+const useSuggestion = (text: string) => {
+  draft.value = text
+  resizeInput()
+  inputRef.value?.focus()
 }
 
 const send = async () => {
   const text = draft.value.trim()
   if (!text || sending.value) return
-  if (!selectedAgentId.value) {
-    ElMessage.warning('未选择 Agent')
+  const agentId = selectedAgentId.value
+  if (!agentId) {
+    ElMessage.warning(online.value ? '未选择 Agent' : '后端未连接，无法执行')
     return
   }
 
-  const conv = chat.ensureActive()
-  const backendId = conv.backendId
+  const conv = chat.ensureActive(agentId)
+  conv.agentId = agentId
 
   chat.addMessage({ role: 'user', content: text })
   chat.addMessage({ role: 'assistant', content: '', loading: true })
+  // 记录占位消息索引：执行期间若切换会话，updateLastMessage 会改错对象
+  const placeholderIndex = chat.active!.messages.length - 1
+
   draft.value = ''
   sending.value = true
+  await resizeInput()
   scrollToBottom()
 
   try {
     const res = await runtimeExecute({
-      agentId: selectedAgentId.value,
-      conversationId: backendId,
+      agentId,
+      conversationId: conv.backendId,
       userInput: text,
       source: 'WEB',
-      userId: CURRENT_USER_ID
+      userId
     })
     const result: RuntimeResult = res.data.data
-    // 拦截器已保证 code === 0 才会走到这里，无需再判断 result.success
-    chat.updateLastMessage({
-      content: typeof result.data === 'string' ? result.data : '执行完成',
+    const content =
+      typeof result.data === 'string' && result.data.trim() ? result.data : '执行完成，但没有返回报告内容。'
+    chat.patchMessage(placeholderIndex, {
+      content,
       loading: false,
-      meta: `耗时 ${result.duration} ms · 计划 ${result.plan?.status ?? '未知'}`
+      traceId: result.traceId,
+      duration: result.duration,
+      planStatus: result.plan?.status
     })
+    online.value = true
   } catch (e) {
     // 后端失败会以 code !== 0 + msg 返回，拦截器挂载 data 携带 RuntimeResult（含 plan/traceId）
     const detail = e instanceof Error ? e.message : ''
     const failure = (e as Error & { data?: RuntimeResult }).data
     const content =
       detail && detail !== 'Network Error' ? `执行失败：${detail}` : '请求失败，请确认后端服务已启动。'
-    chat.updateLastMessage({
+    chat.patchMessage(placeholderIndex, {
       content,
       loading: false,
-      meta: failure?.plan ? `计划状态 ${failure.plan.status}` : undefined
+      failed: true,
+      traceId: failure?.traceId,
+      planStatus: failure?.plan?.status
     })
+    if (detail === 'Network Error') online.value = false
   } finally {
     sending.value = false
     scrollToBottom()
   }
 }
 
-onMounted(() => {
-  loadAgents()
+onMounted(async () => {
+  await loadAgents()
+  // 优先回到上次打开的会话，避免每次刷新都新建空对话
+  chat.restoreActive()
   if (!chat.active) {
-    chat.createConversation()
+    chat.createConversation(selectedAgentId.value ?? undefined)
+  } else {
+    await syncActive()
   }
+  scrollToBottom()
+  resizeInput()
+  // 视口变化后重新计算输入框高度，避免窄屏换行被裁切
+  window.addEventListener('resize', resizeInput)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', resizeInput)
 })
 </script>
 
 <style scoped>
-.chat-page {
+/* ================= 布局骨架 ================= */
+.app-shell {
   display: flex;
   height: 100vh;
-  background: #ffffff;
+  overflow: hidden;
+  background: var(--bg);
 }
 
-/* ================= 左侧对话管理 ================= */
+.scrim {
+  display: none;
+}
+
+/* ================= 左侧边栏 ================= */
 .sidebar {
-  width: 260px;
+  width: 264px;
   flex-shrink: 0;
-  background: #202123;
-  color: #ececf1;
   display: flex;
   flex-direction: column;
+  padding: 18px 12px 12px;
+  color: #e2e8f0;
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(99, 102, 241, 0.22) 0%, transparent 55%),
+    linear-gradient(180deg, #101728 0%, #0b1120 55%, #070c17 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.sidebar-header {
+.brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 16px;
+  gap: 10px;
+  padding: 2px 8px 18px;
 }
 
-.sidebar-header .logo {
-  color: #10a37f;
-  font-size: 18px;
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--brand-1) 0%, var(--brand-2) 100%);
+  box-shadow: 0 8px 18px -8px rgba(99, 102, 241, 0.9);
 }
 
-.sidebar-header .app-name {
-  font-size: 16px;
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.brand-name {
+  font-size: 15px;
   font-weight: 600;
+  letter-spacing: 0.2px;
 }
 
-.new-chat-btn {
-  margin: 0 12px 12px;
-  padding: 10px 14px;
-  border: 1px solid #4d4d52;
-  border-radius: 8px;
-  background: transparent;
-  color: #ececf1;
-  font-size: 14px;
-  cursor: pointer;
+.brand-sub {
+  font-size: 11px;
+  color: #7c8aa5;
+  letter-spacing: 0.4px;
+}
+
+.new-chat {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  transition: background 0.2s;
+  margin: 0 4px 18px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #e8ecf6;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 11px;
+  cursor: pointer;
+  transition: all 0.18s ease;
 }
 
-.new-chat-btn:hover {
-  background: #2f3033;
+.new-chat:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.9), rgba(139, 92, 246, 0.9));
+  border-color: transparent;
+  box-shadow: 0 10px 22px -12px rgba(99, 102, 241, 0.9);
 }
 
-.plus-icon {
-  font-size: 14px;
+.section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #6b7a95;
+}
+
+.section-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 10.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: 0;
 }
 
 .conv-list {
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 0 2px;
 }
 
 .conv-item {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-radius: 6px;
-  font-size: 14px;
-  color: #d1d5db;
-  cursor: pointer;
   gap: 8px;
-  transition: background 0.15s;
+  width: 100%;
+  padding: 9px 10px 9px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #9aa8c0;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.conv-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 0;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--brand-1), var(--brand-2));
+  transform: translateY(-50%);
+  transition: height 0.18s ease;
 }
 
 .conv-item:hover {
-  background: #2f3033;
+  background: rgba(255, 255, 255, 0.05);
+  color: #dbe3f2;
 }
 
 .conv-item.active {
-  background: #343541;
+  background: rgba(99, 102, 241, 0.16);
+  color: #fff;
+}
+
+.conv-item.active::before {
+  height: 18px;
 }
 
 .conv-title {
@@ -343,275 +644,513 @@ onMounted(() => {
   text-overflow: ellipsis;
 }
 
-.conv-delete {
+.conv-del {
   flex-shrink: 0;
-  border: none;
-  background: transparent;
-  color: #8e8ea0;
-  cursor: pointer;
-  font-size: 12px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: #6b7a95;
   opacity: 0;
-  transition: opacity 0.15s;
-  border-radius: 4px;
-  width: 22px;
-  height: 22px;
-  line-height: 1;
+  transition: all 0.16s ease;
 }
 
-.conv-item:hover .conv-delete {
+.conv-item:hover .conv-del {
   opacity: 1;
 }
 
-.conv-delete:hover {
-  background: #404045;
-  color: #fff;
+.conv-del:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
 }
 
-.sidebar-footer {
-  padding: 12px 16px;
-  border-top: 1px solid #3b3b40;
+.conv-empty {
+  padding: 14px 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #5d6b85;
 }
 
-.footer-text {
-  font-size: 12px;
-  color: #6b6b73;
-}
-
-/* ================= 右侧聊天主区域 ================= */
-.chat-main {
-  flex: 1;
+.sidebar-foot {
+  margin-top: 10px;
+  padding: 12px 10px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 10px;
 }
 
-.chat-header {
-  height: 56px;
+.status-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  border-bottom: 1px solid #e5e5e5;
-  background: #ffffff;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #7c8aa5;
 }
 
-.header-title {
-  font-size: 16px;
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.status-dot.is-online {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.status-dot.is-offline {
+  background: #64748b;
+  box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.16);
+}
+
+.user-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.avatar-mini {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
   font-weight: 600;
-  color: #202123;
+  color: #fff;
+  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
+}
+
+.user-id {
+  flex: 1;
+  font-size: 12px;
+  color: #94a3b8;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.agent-select {
-  width: 160px;
+/* ================= 右侧主区 ================= */
+.workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  height: 68px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 24px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+
+.icon-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.title-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.title-block h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.title-block p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.chat-body {
+.sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--brand-1);
+  background: var(--brand-soft);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.sync-spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid rgba(99, 102, 241, 0.3);
+  border-top-color: var(--brand-1);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.agent-select {
+  width: 168px;
+}
+
+:deep(.agent-select .el-select__wrapper) {
+  border-radius: 10px;
+  box-shadow: none;
+  border: 1px solid var(--border);
+  background: #fff;
+  min-height: 34px;
+  font-size: 13px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+:deep(.agent-select .el-select__wrapper:hover) {
+  border-color: #c7d2fe;
+}
+
+:deep(.agent-select .el-select__wrapper.is-focused) {
+  border-color: var(--brand-1);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+}
+
+/* ================= 消息区 ================= */
+.thread {
   flex: 1;
   overflow-y: auto;
   scroll-behavior: smooth;
+  background:
+    radial-gradient(820px 380px at 50% -160px, rgba(99, 102, 241, 0.1), transparent 70%),
+    var(--bg);
 }
 
-.messages {
-  max-width: 760px;
+.thread-inner {
+  max-width: 820px;
   margin: 0 auto;
-  padding: 24px 20px;
+  padding: 28px 24px 12px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 26px;
 }
 
-.message-row {
+.msg {
   display: flex;
   gap: 12px;
+  animation: rise 0.3s ease both;
 }
 
-.message-row.user {
-  justify-content: flex-end;
+.msg.user {
+  flex-direction: row-reverse;
 }
 
-.message-avatar {
+.msg-avatar {
   flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
+  font-weight: 600;
   color: #fff;
 }
 
-.message-avatar.assistant {
-  background: #10a37f;
+.msg-avatar.assistant {
+  background: linear-gradient(135deg, #1e293b, #0f172a);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
 }
 
-.message-avatar.user {
-  background: #202123;
-  order: 2;
+.msg-avatar.user {
+  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
 }
 
-.message-content {
-  max-width: 85%;
+.msg-main {
+  min-width: 0;
+  max-width: 82%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.msg.user .msg-main {
+  align-items: flex-end;
+}
+
+/* 报告卡片需要稳定的宽度，否则键值行会被挤成窄条 */
+.msg-main.has-report {
+  width: 100%;
+  max-width: 680px;
 }
 
 .bubble {
-  padding: 10px 14px;
-  border-radius: 10px;
-  font-size: 15px;
-  line-height: 1.7;
+  font-size: 14.5px;
+  line-height: 1.72;
   word-break: break-word;
-}
-
-.bubble.assistant {
-  background: #f7f7f8;
-  color: #202123;
-  border-top-left-radius: 2px;
 }
 
 .bubble.user {
-  background: #10a37f;
+  padding: 11px 15px;
+  border-radius: 16px 16px 4px 16px;
   color: #fff;
-  border-top-right-radius: 2px;
   white-space: pre-wrap;
+  background: linear-gradient(135deg, var(--brand-1) 0%, var(--brand-2) 100%);
+  box-shadow: 0 12px 26px -16px rgba(99, 102, 241, 0.95);
 }
 
-.assistant-text {
+.bubble.assistant {
+  padding: 14px 16px;
+  border-radius: 16px 16px 16px 4px;
+  background: #fff;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+}
+
+.bubble.assistant.is-failed {
+  border-color: #fecaca;
+  background: #fff7f7;
+  color: #b91c1c;
+}
+
+.plain {
   margin: 0;
-  font-family: inherit;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 15px;
 }
 
-.meta {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #8e8ea0;
+.msg-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.chip {
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip.is-quiet {
+  background: transparent;
+  border-color: transparent;
+}
+
+.chip.is-danger {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.chip.is-action {
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.16s ease;
+}
+
+.chip.is-action:hover {
+  color: var(--brand-1);
+  border-color: #c7d2fe;
+  background: var(--brand-soft);
 }
 
 .thinking {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 20px;
+  min-height: 22px;
 }
 
 .thinking .dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: #10a37f;
+  background: var(--brand-1);
   animation: blink 1.2s infinite both;
 }
 
-.thinking .dot:nth-child(2) { animation-delay: 0.2s; }
-.thinking .dot:nth-child(3) { animation-delay: 0.4s; }
+.thinking .dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.thinking .dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
 
 .thinking-text {
-  font-size: 14px;
-  color: #8e8ea0;
+  margin-left: 4px;
+  font-size: 13px;
+  color: var(--text-3);
 }
 
-@keyframes blink {
-  0%, 80%, 100% { opacity: 0.25; }
-  40% { opacity: 1; }
-}
-
-.empty-state {
+/* ================= 空状态 ================= */
+.welcome {
   height: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0 24px 60px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #8e8ea0;
-  padding-bottom: 80px;
+  text-align: center;
 }
 
-.empty-icon {
-  font-size: 44px;
-  color: #d9d9e3;
-  margin-bottom: 12px;
+.welcome-mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
+  box-shadow: 0 18px 36px -18px rgba(99, 102, 241, 0.9);
+  margin-bottom: 18px;
 }
 
-.empty-title {
-  font-size: 18px;
-  color: #202123;
-  margin: 0 0 6px;
+.welcome h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
 }
 
-.empty-sub {
-  font-size: 14px;
-  margin: 0;
+.welcome p {
+  margin: 0 0 22px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--text-3);
 }
 
-.chat-footer {
-  padding: 12px 20px 16px;
-  border-top: 1px solid #e5e5e5;
-  background: #ffffff;
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
-.input-box {
-  max-width: 760px;
+.suggestion {
+  padding: 9px 14px;
+  font-size: 13px;
+  color: var(--text-2);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: all 0.18s ease;
+}
+
+.suggestion:hover {
+  color: var(--brand-1);
+  border-color: #c7d2fe;
+  background: var(--brand-soft);
+  transform: translateY(-1px);
+}
+
+/* ================= 输入区 ================= */
+.composer {
+  flex-shrink: 0;
+  padding: 12px 24px 18px;
+  background: linear-gradient(180deg, rgba(246, 247, 251, 0) 0%, var(--bg) 45%);
+}
+
+.composer-box {
+  max-width: 820px;
   margin: 0 auto;
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  background: #fff;
-  border: 1px solid #d9d9e3;
-  border-radius: 12px;
   padding: 8px 8px 8px 16px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-  transition: border-color 0.2s;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.input-box:focus-within {
-  border-color: #10a37f;
+.composer-box:focus-within {
+  border-color: #c7d2fe;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1), var(--shadow-md);
 }
 
-.chat-input {
+.composer-input {
   flex: 1;
   border: none;
   outline: none;
   resize: none;
-  font-size: 15px;
-  font-family: inherit;
-  color: #202123;
   background: transparent;
-  max-height: 160px;
+  font-family: inherit;
+  font-size: 14.5px;
   line-height: 1.6;
+  color: var(--text);
+  max-height: 160px;
+  padding: 6px 0;
 }
 
-.chat-input::placeholder {
-  color: #b6b6c0;
+.composer-input::placeholder {
+  color: #a8b3c7;
 }
 
 .send-btn {
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border: none;
-  border-radius: 8px;
-  background: #10a37f;
+  border-radius: 12px;
   color: #fff;
+  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
+  box-shadow: 0 10px 20px -12px rgba(99, 102, 241, 0.95);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.2s;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.send-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
 }
 
 .send-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.send-icon {
-  font-size: 16px;
-  line-height: 1;
+  box-shadow: none;
 }
 
 .spinner {
@@ -623,15 +1162,97 @@ onMounted(() => {
   animation: spin 0.8s linear infinite;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.composer-hint {
+  max-width: 820px;
+  margin: 8px auto 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 
-.footer-note {
-  max-width: 760px;
-  margin: 10px auto 0;
-  text-align: center;
-  font-size: 12px;
-  color: #b6b6c0;
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ================= 响应式 ================= */
+@media (max-width: 860px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    transform: translateX(-100%);
+    transition: transform 0.26s ease;
+    box-shadow: 24px 0 60px -30px rgba(8, 13, 24, 0.9);
+  }
+
+  .app-shell.sidebar-open .sidebar {
+    transform: none;
+  }
+
+  .app-shell.sidebar-open .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(8, 13, 24, 0.45);
+    backdrop-filter: blur(2px);
+  }
+
+  .menu-btn {
+    display: inline-flex;
+  }
+
+  .topbar {
+    padding: 0 16px;
+    gap: 10px;
+  }
+
+  .agent-select {
+    width: 132px;
+  }
+
+  .thread-inner {
+    padding: 20px 16px 8px;
+  }
+
+  .msg-main {
+    max-width: 88%;
+  }
+
+  .composer {
+    padding: 10px 16px 14px;
+  }
+
+  .composer-hint span:last-child {
+    display: none;
+  }
 }
 </style>

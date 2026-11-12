@@ -1,9 +1,16 @@
 import axios from 'axios'
-import type { Agent, ApiResponse, RuntimeExecuteRequest, RuntimeResult } from '@/types'
+import type {
+  Agent,
+  AgentPayload,
+  ApiResponse,
+  ChatMessageVO,
+  RuntimeExecuteRequest,
+  RuntimeResult
+} from '@/types'
 
 const instance = axios.create({
   baseURL: '/api',
-  timeout: 60000
+  timeout: 20000
 })
 
 /**
@@ -33,13 +40,33 @@ instance.interceptors.response.use(
 )
 
 // 系统
-export const ping = () => instance.get('/system/ping')
+export const ping = () => instance.get<ApiResponse<string>>('/system/ping')
 
 // Agent 管理
 export const listAgents = () => instance.get<ApiResponse<Agent[]>>('/agent')
-export const createAgent = (agent: Partial<Agent>) =>
-  instance.post<ApiResponse<Agent>>('/agent', agent)
+export const getAgent = (id: number) => instance.get<ApiResponse<Agent>>(`/agent/${id}`)
+export const createAgent = (payload: AgentPayload) =>
+  instance.post<ApiResponse<Agent>>('/agent', payload)
+export const updateAgent = (id: number, payload: AgentPayload) =>
+  instance.put<ApiResponse<Agent>>(`/agent/${id}`, payload)
+export const deleteAgent = (id: number) => instance.delete<ApiResponse<null>>(`/agent/${id}`)
 
-// Runtime 执行
+/**
+ * 执行 Agent
+ * <p>
+ * 单独放宽超时：后端 LLM 调用（本地 Ollama）超时为 120s，
+ * 沿用全局 20s 会在模型推理时被前端提前判定失败。
+ */
 export const runtimeExecute = (payload: RuntimeExecuteRequest) =>
-  instance.post<ApiResponse<RuntimeResult>>('/runtime/execute', payload)
+  instance.post<ApiResponse<RuntimeResult>>('/runtime/execute', payload, { timeout: 180000 })
+
+/**
+ * 查询会话消息（服务端历史）
+ * <p>
+ * limit 默认 100（后端上限 200）；会话从未落库时返回空数组，不是 404。
+ */
+export const listConversationMessages = (conversationId: string, limit = 100) =>
+  instance.get<ApiResponse<ChatMessageVO[]>>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages`,
+    { params: { limit } }
+  )
