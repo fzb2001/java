@@ -2,7 +2,7 @@ package com.example.miniaagent.llm.planner;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
-import com.example.miniaagent.agent.domain.ConversationTurn;
+import com.example.miniaagent.llm.HistoryTextRenderer;
 import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.llm.LlmException;
 import com.example.miniaagent.llm.LlmMessage;
@@ -19,8 +19,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 
@@ -45,11 +43,6 @@ public class LlmPlanner implements Planner {
      * 单行展示的 schema 条目上限：深度版输出字段较多，全量塞进提示词会挤占小模型上下文
      */
     private static final int MAX_SCHEMA_FIELDS_PER_LINE = 12;
-
-    /**
-     * 单条历史消息的最大字符数：报告动辄数百字，截断只保留开头结论
-     */
-    private static final int MAX_SINGLE_HISTORY_MESSAGE_CHARS = 200;
 
     private final LlmClient llmClient;
     private final LlmProperties properties;
@@ -147,10 +140,13 @@ public class LlmPlanner implements Planner {
                 .append("2. 步骤数量 1-8 个，按执行顺序排列，每一步都会被实际执行，不要生成多余的步骤\n")
                 .append("3. inputMapping 的键必须是该 action「输入参数」中列出的名字，不许翻译成中文、不许自造\n")
                 .append("4. inputMapping 的值二选一：\n")
-                .append("   - 引用前面步骤的结果：\"$.<outputKey>\"；参数说明以 Object / List 开头的必须用这种\n")
-                .append("   - 直接给值：如 \"serverId\":\"server-001\"，仅限 String / 数字这类简单参数，且用户明确提到时才写\n")
-                .append("5. 第一步通常不需要 inputMapping\n")
-                .append("6. outputKey 使用英文小驼峰，且不要重复\n")
+                .append("   - 引用本计划前面步骤的结果：\"$.<outputKey>\"；参数说明以 Object / List 开头的必须用这种\n")
+                .append("   - 直接给值：如 \"serverId\":\"server-003\"，仅限 String / 数字这类简单参数\n")
+                .append("5. $.xxx 只能指向本计划前面步骤的 outputKey。上一轮的结果不在本次执行的数据里：\n")
+                .append("   历史对话中已经确定的事实（如用户上一轮指定的服务器）必须写成字面量，\n")
+                .append("   不要写 \"$.serverId\" —— 那样会取不到值并悄悄退回默认服务器\n")
+                .append("6. 第一步通常不需要 inputMapping\n")
+                .append("7. outputKey 使用英文小驼峰，且不要重复\n")
                 .append("\n示例（用户要求分析 server-001 并出报告）：\n")
                 .append("{\"name\":\"服务器指标分析\",\"goal\":\"分析 server-001 并出报告\",\"steps\":[")
                 .append("{\"name\":\"查询指标\",\"action\":\"QUERY_METRIC\",")
@@ -208,7 +204,8 @@ public class LlmPlanner implements Planner {
                 .append("Agent 描述: ").append(safe(agent.getDescription())).append('\n')
                 .append("系统提示词: ").append(safe(agent.getSystemPrompt())).append('\n');
 
-        String history = formatHistory(context.getConversationHistory(), properties.getHistoryMaxChars());
+        String history = HistoryTextRenderer.render(context.getConversationHistory(),
+                properties.getHistoryMaxChars());
         if (StringUtils.hasText(history)) {
             prompt.append("历史对话（帮助理解指代与省略，不要直接回复这些内容）：\n")
                     .append(history).append('\n');
@@ -219,60 +216,6 @@ public class LlmPlanner implements Planner {
             prompt.append("额外变量: ").append(context.getVariables()).append('\n');
         }
         return prompt.toString();
-    }
-
-    /**
-     * 渲染历史对话
-     * <p>
-     * 两个取舍：
-     * - **不塞成 assistant 消息**：历史里的 assistant 是散文式报告，放进消息列表会让小模型
-     *   模仿它而破坏"只输出 JSON"的约定，因此只作为用户消息里的一段文本。
-     * - **从最新往回取**：预算不够时优先保留最近几轮，再恢复正序，保证"刚才说了什么"一定在。
-     *
-     * @param history  会话历史（时间正序）
-     * @param maxChars 字符预算，<=0 表示不带历史
-     * @return 形如 "用户: …\n助手: …" 的文本；无内容时返回空串
-     */
-    private String formatHistory(List<ConversationTurn> history, int maxChars) {
-        if (history == null || history.isEmpty() || maxChars <= 0) {
-            return "";
-        }
-        Deque<String> lines = new ArrayDeque<>();
-        int used = 0;
-        for (int i = history.size() - 1; i >= 0; i--) {
-            ConversationTurn turn = history.get(i);
-            if (turn == null || !StringUtils.hasText(turn.content())) {
-                continue;
-            }
-            String line = roleLabel(turn.role()) + ": " + clip(turn.content());
-            if (used + line.length() > maxChars && !lines.isEmpty()) {
-                break;
-            }
-            lines.addFirst(line);
-            used += line.length() + 1;
-        }
-        return String.join("\n", lines);
-    }
-
-    private String roleLabel(String role) {
-        if ("user".equalsIgnoreCase(role)) {
-            return "用户";
-        }
-        if ("assistant".equalsIgnoreCase(role)) {
-            return "助手";
-        }
-        return role == null ? "未知" : role;
-    }
-
-    /**
-     * 单条消息压成一行并截断：报告里的换行与缩进对规划没有价值，只会浪费预算
-     */
-    private String clip(String content) {
-        String text = content.replaceAll("\\s+", " ").trim();
-        if (text.length() <= MAX_SINGLE_HISTORY_MESSAGE_CHARS) {
-            return text;
-        }
-        return text.substring(0, MAX_SINGLE_HISTORY_MESSAGE_CHARS) + "…";
     }
 
     private String safe(String value) {

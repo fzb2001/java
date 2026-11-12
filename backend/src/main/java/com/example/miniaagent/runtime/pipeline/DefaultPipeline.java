@@ -282,6 +282,12 @@ public class DefaultPipeline implements Pipeline {
                 Object value = isJsonPath(mapping)
                         ? context.getRuntimeData().getByPath(mapping.trim())
                         : mapping;
+                // 引用解析不到必须留痕：曾经出现模型写 $.serverId（上一轮结果不在本次数据里），
+                // 工具拿 null 后悄悄退回默认服务器，属于"能跑但结果错"
+                if (isJsonPath(mapping) && value == null) {
+                    log.warn("步骤 {} 的参数 {} 引用 {} 在本次执行中不存在，将传入 null（工具可能使用默认值）",
+                            step.getStepId(), paramName, mapping.trim());
+                }
                 toolInput.put(paramName, value);
             }
         }
