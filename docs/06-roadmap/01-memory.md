@@ -104,7 +104,7 @@ POST /api/runtime/execute (conversationId = conv-1)
 | **M1-4** ✅ | MemoryLoadNode | `@Order(0)`，加载窗口写入 Context；conversationId 为空时跳过 | 节点单测：有/无 conversationId 两条路径 | 0.3d |
 | **M1-5** ✅ | MemoryPersistNode | `@Order(3)`，upsert 会话 + 落 user/assistant 消息 | 节点单测：成功/失败结果均能落库；无 conversationId 不落库 | 0.4d |
 | **M1-6** ✅ | Planner 注入历史 | `LlmPlanner` 读取 `conversationHistory` 拼进 user prompt；`app.llm.history-max-chars` 控制字符预算 | FakeLlmClient 断言：第二轮 prompt 含第一轮问答；超预算丢弃最旧；有/无历史行为可区分 | 0.5d |
-| **M1-7** | 消息查询接口 | `GET /api/conversations/{id}/messages` | 接口返回按时间正序的消息列表 | 0.3d |
+| **M1-7** ✅ | 消息查询接口 | `ConversationController` + `ChatMessageVO`；`MemoryService.listMessages` | 接口按时间正序返回；limit 默认 50 / 上限 200；会话不存在返回空数组 | 0.3d |
 | **M1-8** | 文档与 ADR | `docs/02-modules/memory/memory.md` + `docs/adr/006-conversation-memory.md`；更新 `目录和功能.md` | 文档与实现一致 | 0.2d |
 
 合计约 **2.9 天**，与 PRD 时间盒一致。
@@ -117,7 +117,8 @@ POST /api/runtime/execute (conversationId = conv-1)
 - [x] 消息表可查到 user 与 assistant 记录，且 `trace_id` 与执行一致
 - [x] 窗口配置为 N 时，只带最近 N 条，顺序为正序
 - [x] `conversationId` 为空时，行为与改造前完全一致（不落库、不注入）
-- [ ] 全量测试通过，CI 全绿（本地 96 用例通过；CI 待推送后确认）
+- [x] 消息查询接口按时间正序返回，`content` 为完整结论（不截断）
+- [ ] 全量测试通过，CI 全绿（本地 104 用例通过；CI 待推送后确认）
 - [ ] 能用 1 分钟讲清：为什么用 Node 接入、为什么历史放 Context、窗口为什么不做摘要
 
 ---
