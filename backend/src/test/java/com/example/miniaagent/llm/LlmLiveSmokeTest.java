@@ -9,9 +9,11 @@ import com.example.miniaagent.llm.selector.ToolSelectionParser;
 import com.example.miniaagent.planner.core.DefaultPlanner;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.port.ActionCatalog;
-import com.example.miniaagent.planner.port.ActionDescriptor;
+import com.example.miniaagent.tool.DefaultToolRegistry;
 import com.example.miniaagent.tool.RuleToolSelector;
+import com.example.miniaagent.tool.ToolActionCatalog;
 import com.example.miniaagent.tool.ToolSelection;
+import com.example.miniaagent.tool.config.ToolRegistryConfig;
 import com.example.miniaagent.tool.model.ToolMetadata;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -77,10 +79,10 @@ class LlmLiveSmokeTest {
                 + " len=" + response.getContent().length()
                 + " preview=" + preview);
 
-        ActionCatalog catalog = () -> List.of(
-                new ActionDescriptor("QUERY_METRIC", "查询服务器 CPU/内存/磁盘指标"),
-                new ActionDescriptor("ANALYZE_METRIC", "根据阈值分析指标是否异常"),
-                new ActionDescriptor("GENERATE_REPORT", "根据指标与分析结论生成文本报告"));
+        // 直接使用真实注册表 + 适配器，保证联调验证的就是线上契约
+        DefaultToolRegistry registry = new DefaultToolRegistry();
+        new ToolRegistryConfig(registry).registerDefaultCapabilities();
+        ActionCatalog catalog = new ToolActionCatalog(registry);
 
         LlmPlanner planner = new LlmPlanner(
                 client, properties, new PlanResponseParser(new ObjectMapper()),
@@ -101,6 +103,10 @@ class LlmLiveSmokeTest {
                 + " steps=" + plan.getStepCount()
                 + " name=" + plan.getName()
                 + " actions=" + plan.getSteps().stream().map(step -> step.getAction()).toList());
+        // 参数契约校验已通过（否则上面会抛异常）：打印实际映射，便于人工确认
+        plan.getSteps().forEach(step -> System.out.println("LIVE_STEP " + step.getAction()
+                + " inputMapping=" + step.getInputMapping()
+                + " outputKey=" + step.getOutputKey()));
 
         // 真实模型选工具：显式要求"全面/网络/负载"，应命中深度版
         LlmToolSelector toolSelector = new LlmToolSelector(

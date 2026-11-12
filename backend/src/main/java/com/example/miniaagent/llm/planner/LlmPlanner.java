@@ -19,8 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.Map;
 
 /**
  * 基于 LLM 的规划器
@@ -35,6 +34,11 @@ import java.util.stream.Collectors;
 @Component
 @Primary
 public class LlmPlanner implements Planner {
+
+    /**
+     * 单行展示的 schema 条目上限：深度版输出字段较多，全量塞进提示词会挤占小模型上下文
+     */
+    private static final int MAX_SCHEMA_FIELDS_PER_LINE = 12;
 
     private final LlmClient llmClient;
     private final LlmProperties properties;
@@ -81,10 +85,8 @@ public class LlmPlanner implements Planner {
                     .jsonMode(properties.isJsonMode())
                     .build());
 
-            Set<String> allowedActions = actions.stream()
-                    .map(ActionDescriptor::action)
-                    .collect(Collectors.toSet());
-            ExecutionPlan plan = responseParser.parse(response.getContent(), allowedActions);
+            // 参数契约随 actions 一起传入，解析阶段据此校验 inputMapping
+            ExecutionPlan plan = responseParser.parse(response.getContent(), actions);
 
             Integer tokens = response.getUsage() != null ? response.getUsage().getTotalTokens() : null;
             log.info("LLM 规划完成: model={}, steps={}, tokens={}, 耗时={}ms",
@@ -116,7 +118,7 @@ public class LlmPlanner implements Planner {
     }
 
     private String buildSystemPrompt(List<ActionDescriptor> actions) {
-        StringBuilder prompt = new StringBuilder(512);
+        StringBuilder prompt = new StringBuilder(1024);
         prompt.append("你是任务规划器。根据用户请求和可用能力生成执行计划。\n")
                 .append("只输出 JSON，不要 markdown 代码块，不要任何解释。\n\n")
                 .append("JSON 结构：\n")
@@ -124,18 +126,69 @@ public class LlmPlanner implements Planner {
                 .append("{\"name\":\"步骤名\",\"description\":\"这一步做什么\",")
                 .append("\"action\":\"ACTION\",\"inputMapping\":{\"参数名\":\"$.上游outputKey\"},")
                 .append("\"outputKey\":\"结果键\"}]}\n\n")
-                .append("规则：\n")
-                .append("1. action 只能取下列值：\n");
+                .append("可用 action 及参数契约：\n");
         for (ActionDescriptor action : actions) {
-            prompt.append("- ").append(action.action()).append(": ")
-                    .append(StringUtils.hasText(action.description()) ? action.description() : "无描述")
-                    .append('\n');
+            appendAction(prompt, action);
         }
-        prompt.append("2. 步骤数量 1-8 个，按执行顺序排列\n")
-                .append("3. 后续步骤需要使用前一步结果时，inputMapping 的值写 \"$.<outputKey>\"\n")
-                .append("4. 第一步通常不需要 inputMapping\n")
-                .append("5. outputKey 使用英文小驼峰，且不要重复\n");
+
+        prompt.append("\n规则：\n")
+                .append("1. action 只能取上面列出的值\n")
+                .append("2. 步骤数量 1-8 个，按执行顺序排列，每一步都会被实际执行，不要生成多余的步骤\n")
+                .append("3. inputMapping 的键必须是该 action「输入参数」中列出的名字，不许翻译成中文、不许自造\n")
+                .append("4. inputMapping 的值二选一：\n")
+                .append("   - 引用前面步骤的结果：\"$.<outputKey>\"；参数说明以 Object / List 开头的必须用这种\n")
+                .append("   - 直接给值：如 \"serverId\":\"server-001\"，仅限 String / 数字这类简单参数，且用户明确提到时才写\n")
+                .append("5. 第一步通常不需要 inputMapping\n")
+                .append("6. outputKey 使用英文小驼峰，且不要重复\n")
+                .append("\n示例（用户要求分析 server-001 并出报告）：\n")
+                .append("{\"name\":\"服务器指标分析\",\"goal\":\"分析 server-001 并出报告\",\"steps\":[")
+                .append("{\"name\":\"查询指标\",\"action\":\"QUERY_METRIC\",")
+                .append("\"inputMapping\":{\"serverId\":\"server-001\"},\"outputKey\":\"serverMetrics\"},")
+                .append("{\"name\":\"分析指标\",\"action\":\"ANALYZE_METRIC\",")
+                .append("\"inputMapping\":{\"metrics\":\"$.serverMetrics\"},\"outputKey\":\"analysisResult\"},")
+                .append("{\"name\":\"生成报告\",\"action\":\"GENERATE_REPORT\",")
+                .append("\"inputMapping\":{\"metrics\":\"$.serverMetrics\",\"analysis\":\"$.analysisResult\"},")
+                .append("\"outputKey\":\"report\"}]}");
         return prompt.toString();
+    }
+
+    /**
+     * 输出单个 action 的契约
+     * <p>
+     * 输出字段过多时截断，避免小模型上下文被撑爆（深度版有十余个字段）。
+     */
+    private void appendAction(StringBuilder prompt, ActionDescriptor action) {
+        prompt.append("- ").append(action.action()).append("：")
+                .append(StringUtils.hasText(action.description()) ? action.description() : "无描述")
+                .append('\n');
+        if (action.hasInputContract()) {
+            prompt.append("  输入参数：");
+            appendSchemaEntries(prompt, action.inputParams());
+        }
+        if (!action.outputFields().isEmpty()) {
+            prompt.append("  输出字段：");
+            appendSchemaEntries(prompt, action.outputFields());
+        }
+    }
+
+    private void appendSchemaEntries(StringBuilder prompt, Map<String, String> schema) {
+        int limit = Math.min(schema.size(), MAX_SCHEMA_FIELDS_PER_LINE);
+        int index = 0;
+        for (Map.Entry<String, String> entry : schema.entrySet()) {
+            if (index >= limit) {
+                prompt.append(" 等 ").append(schema.size()).append(" 项");
+                break;
+            }
+            if (index > 0) {
+                prompt.append('；');
+            }
+            prompt.append(entry.getKey());
+            if (StringUtils.hasText(entry.getValue())) {
+                prompt.append('（').append(entry.getValue()).append('）');
+            }
+            index++;
+        }
+        prompt.append('\n');
     }
 
     private String buildUserPrompt(Agent agent, AgentContext context) {

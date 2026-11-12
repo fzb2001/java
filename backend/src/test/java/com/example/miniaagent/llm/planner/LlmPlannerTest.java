@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,9 +36,13 @@ class LlmPlannerTest {
             """;
 
     private final ActionCatalog catalog = () -> List.of(
-            new ActionDescriptor("QUERY_METRIC", "查询服务器指标"),
-            new ActionDescriptor("ANALYZE_METRIC", "分析指标异常"),
-            new ActionDescriptor("GENERATE_REPORT", "生成报告"));
+            new ActionDescriptor("QUERY_METRIC", "查询服务器指标",
+                    Map.of("serverId", "String，服务器ID"), Map.of("cpu", "int，CPU使用率%")),
+            new ActionDescriptor("ANALYZE_METRIC", "分析指标异常",
+                    Map.of("metrics", "Object，QUERY_METRIC 的输出"), Map.of("level", "String，级别")),
+            new ActionDescriptor("GENERATE_REPORT", "生成报告",
+                    Map.of("metrics", "Object，指标", "analysis", "Object，分析结果"),
+                    Map.of("report", "String，报告")));
 
     @Test
     void generatePlan_validResponse_usesLlmPlan() {
@@ -79,6 +84,45 @@ class LlmPlannerTest {
         assertTrue(plan.getSteps().stream().anyMatch(step -> "QUERY_METRIC".equals(step.getAction())));
     }
 
+    /**
+     * 参数契约必须出现在提示词里，否则模型只能猜参数名（会产出"CPU使用率"这类键）
+     */
+    @Test
+    void generatePlan_promptContainsInputContractAndExample() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+
+        planner.generatePlan(agent(), context());
+
+        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
+        assertTrue(systemPrompt.contains("输入参数"), "提示词应包含参数契约段落");
+        assertTrue(systemPrompt.contains("serverId"), "应展示 QUERY_METRIC 的参数名");
+        assertTrue(systemPrompt.contains("metrics"), "应展示下游 action 的参数名");
+        assertTrue(systemPrompt.contains("$.serverMetrics"), "应给出完整的 inputMapping 示例");
+    }
+
+    /**
+     * 模型臆造参数名 → 解析失败 → 回退规则计划，避免"能跑但结果是 unknown"
+     */
+    @Test
+    void generatePlan_illegalInputParam_fallsBackToRulePlanner() {
+        String badJson = """
+                {"name":"坏计划","steps":[
+                  {"name":"查指标","action":"QUERY_METRIC","inputMapping":{"CPU使用率":"$.cpuUsage"},"outputKey":"m"}
+                ]}
+                """;
+        FakeLlmClient client = new FakeLlmClient(badJson);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+
+        ExecutionPlan plan = planner.generatePlan(agent(), context());
+
+        assertEquals(1, client.calls);
+        // 回退到规则 Planner：固定三步，且参数名都是真实契约里的
+        assertEquals("服务器指标分析计划", plan.getName());
+        assertEquals(3, plan.getStepCount());
+        assertEquals("$.serverMetrics", plan.getSteps().get(1).getInputMapping().get("metrics"));
+    }
+
     private LlmProperties properties(boolean enabled) {
         LlmProperties properties = new LlmProperties();
         properties.setEnabled(enabled);
@@ -113,6 +157,7 @@ class LlmPlannerTest {
 
         private final String content;
         private int calls;
+        private LlmRequest lastRequest;
 
         private FakeLlmClient(String content) {
             this.content = content;
@@ -121,6 +166,7 @@ class LlmPlannerTest {
         @Override
         public LlmResponse chat(LlmRequest request) {
             calls++;
+            lastRequest = request;
             return LlmResponse.builder()
                     .content(content)
                     .model("fake-model")
