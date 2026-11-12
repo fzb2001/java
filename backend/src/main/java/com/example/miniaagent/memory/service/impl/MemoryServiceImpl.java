@@ -32,6 +32,16 @@ public class MemoryServiceImpl implements MemoryService {
     private static final String ROLE_USER = "user";
     private static final String ROLE_ASSISTANT = "assistant";
 
+    /**
+     * 查询默认条数：一轮问答 2 条，50 条约等于最近 25 轮
+     */
+    private static final int DEFAULT_QUERY_LIMIT = 50;
+
+    /**
+     * 查询条数上限：防止一次拉取整段会话把响应撑大
+     */
+    private static final int MAX_QUERY_LIMIT = 200;
+
     private final ConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final MemoryProperties properties;
@@ -72,6 +82,15 @@ public class MemoryServiceImpl implements MemoryService {
         }
         ensureConversation(conversationId, agentId, userId, null);
         insertMessage(conversationId, ROLE_ASSISTANT, content, traceId);
+    }
+
+    @Override
+    public List<ChatMessage> listMessages(String conversationId, int limit) {
+        if (!StringUtils.hasText(conversationId)) {
+            return List.of();
+        }
+        int size = limit <= 0 ? DEFAULT_QUERY_LIMIT : Math.min(limit, MAX_QUERY_LIMIT);
+        return chatMessageRepository.findRecent(conversationId, size);
     }
 
     /**

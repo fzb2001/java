@@ -1,15 +1,17 @@
 package com.example.miniaagent.memory.service;
 
 import com.example.miniaagent.agent.domain.ConversationTurn;
+import com.example.miniaagent.memory.domain.ChatMessage;
 
 import java.util.List;
 
 /**
  * 记忆服务
  * <p>
- * 对外只暴露两个能力：
+ * 对外暴露三类能力：
  * - 读取历史窗口（供执行前注入 Planner）
  * - 追加一轮消息（执行后落库）
+ * - 查询会话消息（供网页端展示历史对话）
  * <p>
  * 具体存储实现由仓储层决定，本接口不感知 MySQL / Redis 等细节。
  */
@@ -44,4 +46,16 @@ public interface MemoryService {
      * @param traceId        本次执行 traceId
      */
     void appendAssistantMessage(String conversationId, Long agentId, String userId, String content, String traceId);
+
+    /**
+     * 查询会话消息，按时间正序（旧 → 新）返回
+     * <p>
+     * 与 {@link #loadWindow(String)} 的区别：本方法用于**展示**，保留消息 ID、traceId 与时间，
+     * 且条数由调用方指定；窗口加载用于**喂给模型**，只取角色与内容。
+     *
+     * @param conversationId 会话 ID
+     * @param limit          最大条数；<=0 用默认值，超过上限按上限处理
+     * @return 消息列表；会话 ID 为空或会话不存在时返回空列表
+     */
+    List<ChatMessage> listMessages(String conversationId, int limit);
 }

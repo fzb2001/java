@@ -136,6 +136,43 @@ class MemoryServiceImplTest {
         verifyNoInteractions(conversationRepository, chatMessageRepository);
     }
 
+    @Test
+    void listMessages_passesLimitToRepository() {
+        when(chatMessageRepository.findRecent("conv-1", 20)).thenReturn(List.of(
+                message("user", "问题"), message("assistant", "结论")));
+
+        List<ChatMessage> messages = memoryService.listMessages("conv-1", 20);
+
+        assertEquals(2, messages.size());
+        assertEquals("结论", messages.get(1).getContent());
+        verify(chatMessageRepository).findRecent("conv-1", 20);
+    }
+
+    @Test
+    void listMessages_nonPositiveLimit_usesDefault50() {
+        when(chatMessageRepository.findRecent("conv-1", 50)).thenReturn(List.of());
+
+        memoryService.listMessages("conv-1", 0);
+
+        verify(chatMessageRepository).findRecent("conv-1", 50);
+    }
+
+    @Test
+    void listMessages_limitOverCap_isClampedTo200() {
+        when(chatMessageRepository.findRecent("conv-1", 200)).thenReturn(List.of());
+
+        memoryService.listMessages("conv-1", 10_000);
+
+        verify(chatMessageRepository).findRecent("conv-1", 200);
+    }
+
+    @Test
+    void listMessages_blankConversationId_returnsEmptyWithoutQuery() {
+        assertEquals(0, memoryService.listMessages("  ", 20).size());
+
+        verifyNoInteractions(conversationRepository, chatMessageRepository);
+    }
+
     private ChatMessage message(String role, String content) {
         ChatMessage message = new ChatMessage();
         message.setConversationId("conv-1");
