@@ -262,17 +262,34 @@ public class DefaultPipeline implements Pipeline {
         return result;
     }
 
+    /**
+     * 准备 Tool 入参
+     * <p>
+     * inputMapping 的取值支持两种写法（由 PlanResponseParser 校验合法性）：
+     * - 以 $ 开头：JsonPath，从 RuntimeData 取上游步骤结果，如 "$.serverMetrics"
+     * - 其他：字面量，原样传给 Tool，如 "server-001"
+     * <p>
+     * 字面量支持解决了"用户明确指定了服务器却传不进去"的问题：
+     * 早期只认 JsonPath，模型写 "serverId":"server-001" 会被解析成 null，
+     * 工具退回默认值，用户指定的目标被静默丢弃。
+     */
     private Map<String, Object> prepareInput(PlanStep step, AgentContext context) {
         Map<String, Object> toolInput = new HashMap<>();
         if (step.getInputMapping() != null && !step.getInputMapping().isEmpty()) {
             for (Map.Entry<String, String> entry : step.getInputMapping().entrySet()) {
                 String paramName = entry.getKey();
-                String jsonPath = entry.getValue();
-                Object value = context.getRuntimeData().getByPath(jsonPath);
+                String mapping = entry.getValue();
+                Object value = isJsonPath(mapping)
+                        ? context.getRuntimeData().getByPath(mapping.trim())
+                        : mapping;
                 toolInput.put(paramName, value);
             }
         }
         return toolInput;
+    }
+
+    private boolean isJsonPath(String mapping) {
+        return mapping != null && mapping.trim().startsWith("$");
     }
 
     /**

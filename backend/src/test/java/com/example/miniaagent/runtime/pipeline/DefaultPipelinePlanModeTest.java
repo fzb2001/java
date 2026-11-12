@@ -161,9 +161,27 @@ class DefaultPipelinePlanModeTest {
         assertEquals(context.getConversationId(), result.getConversationId());
     }
 
+    /**
+     * inputMapping 写字面量时应原样传给 Tool
+     * <p>
+     * 对应真实缺陷：模型输出 "serverId":"server-003"，旧实现按 JsonPath 解析得到 null，
+     * 工具退回默认 server-001，用户指定的目标被静默丢弃。
+     */
     @Test
-    void executePlan_emptyPlan_finishesWithoutIndexOutOfBounds() {
-        // B-08: 空计划不应触发 steps.get(-1)
+    void executePlan_literalInput_passesValueThrough() {
+        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        plan.getSteps().get(0).getInputMapping().put("serverId", "server-003");
+
+        RuntimeResult result = pipeline.executePlan(contextAgent(), context, plan, new RuntimeResult());
+
+        assertTrue(result.getSuccess(), "字面量入参不应导致执行失败");
+        String report = String.valueOf(context.getRuntimeData().get("report"));
+        assertTrue(report.contains("server-003"), "报告应反映字面量指定的服务器");
+        assertTrue(report.contains("WARNING"), "server-003 内存 88% 应判定为 WARNING");
+    }
+
+    @Test
+    void executePlan_emptyPlan_finishesWithoutIndexOutOfBounds() {        // B-08: 空计划不应触发 steps.get(-1)
         ExecutionPlan plan = new ExecutionPlan();
         plan.setPlanId("empty-plan");
         plan.setGoal("无步骤计划");
