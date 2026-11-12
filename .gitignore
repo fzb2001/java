@@ -63,6 +63,9 @@ frontend/dist/
 # Backend build output
 backend/target/
 
+# IDEA build output
+out/
+
 # Local assistant workspace data (memory / caches)
 .workbuddy/
 
