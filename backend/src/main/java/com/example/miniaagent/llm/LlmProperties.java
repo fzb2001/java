@@ -64,6 +64,11 @@ public class LlmProperties {
     private boolean toolSelectionEnabled = true;
 
     /**
+     * 是否启用作答节点（关闭后 RuntimeResult.data 仍是最后一步工具的输出）
+     */
+    private boolean answerEnabled = true;
+
+    /**
      * 拼进提示词的历史对话字符预算（超出时丢弃最旧的消息；<=0 表示不带历史）
      * <p>
      * Memory 窗口按条数截断，这里按字符数再兜一层：

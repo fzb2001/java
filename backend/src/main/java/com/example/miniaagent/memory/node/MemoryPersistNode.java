@@ -16,7 +16,10 @@ import org.springframework.util.StringUtils;
 /**
  * 记忆持久化节点
  * <p>
- * Pipeline 的最后一个节点（@Order(3)），在执行完成后把本轮 user / assistant 消息落库。
+ * Pipeline 的最后一个节点（@Order(4)），在执行完成、作答完成后把本轮 user / assistant 消息落库。
+ * <p>
+ * 排在 ResponderNode(@Order 3) 之后：落库的 assistant 内容取自 {@code RuntimeResult.data}，
+ * 必须等模型作答完成，历史里才是"回答"而不是原始工具输出。
  * <p>
  * 设计取舍：
  * - 记忆是增强能力，落库失败只记录 warn，不能让主流程失败
@@ -29,7 +32,7 @@ import org.springframework.util.StringUtils;
  */
 @Slf4j
 @Component
-@Order(3)
+@Order(4)
 @RequiredArgsConstructor
 public class MemoryPersistNode implements PipelineNode {
 
