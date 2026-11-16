@@ -12,6 +12,7 @@ import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.planner.model.PlanStepStatus;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
+import com.example.miniaagent.runtime.progress.ExecutionProgressListener;
 import com.example.miniaagent.tool.Tool;
 import com.example.miniaagent.tool.ToolRegistry;
 import com.example.miniaagent.tool.ToolSelection;
@@ -26,6 +27,7 @@ import org.springframework.stereotype.Component;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Pipeline 默认实现
@@ -141,7 +143,11 @@ public class DefaultPipeline implements Pipeline {
                 long stepStartTime = System.currentTimeMillis();
                 currentStep.setStatus(PlanStepStatus.RUNNING);
 
+                // 第 172 行会自增 currentStep，这里先记住下标供进度回调使用
+                int stepIndex = plan.getCurrentStep();
+
                 publishPlanStepStartedEvent(plan, currentStep, context.getTraceId());
+                notifyQuietly(context, listener -> listener.onStepStarted(currentStep, stepIndex, stepCount));
 
                 try {
                     // 3. 准备输入参数（从 RuntimeData 中按 inputMapping 提取）- 文档 §7
@@ -176,6 +182,7 @@ public class DefaultPipeline implements Pipeline {
                     log.info("步骤 {} 执行成功，耗时 {}ms", currentStep.getName(), stepDuration);
 
                     publishPlanStepCompletedEvent(plan, currentStep, true, rawResult, null, stepDuration, context.getTraceId());
+                    notifyQuietly(context, listener -> listener.onStepFinished(currentStep, true, stepDuration));
 
                     context.getExecutionHistory().addEntry(
                             currentStep.getStepId(),
@@ -199,6 +206,7 @@ public class DefaultPipeline implements Pipeline {
                     long stepDuration = System.currentTimeMillis() - stepStartTime;
 
                     publishPlanStepCompletedEvent(plan, currentStep, false, null, e.getMessage(), stepDuration, context.getTraceId());
+                    notifyQuietly(context, listener -> listener.onStepFinished(currentStep, false, stepDuration));
 
                     context.getExecutionHistory().addEntry(
                             currentStep.getStepId(),
@@ -374,6 +382,23 @@ public class DefaultPipeline implements Pipeline {
             eventBus.publish(new ExecutionPlanCompletedEvent(plan, success, result, errorMessage, duration, traceId));
         } catch (Exception e) {
             log.warn("发布 ExecutionPlanCompletedEvent 失败", e);
+        }
+    }
+
+    /**
+     * 进度回调兜底
+     * <p>
+     * 监听器写 SSE 时可能因为客户端断开抛异常。那属于正常情况，
+     * 绝不能让它冒泡——否则会被上层的 catch 当成「执行失败」，把 plan 标成 FAILED。
+     *
+     * @param context 上下文（取其监听器）
+     * @param action  回调动作
+     */
+    private void notifyQuietly(AgentContext context, Consumer<ExecutionProgressListener> action) {
+        try {
+            action.accept(context.getProgressListener());
+        } catch (Exception e) {
+            log.warn("进度回调失败，已忽略: {}", e.getMessage());
         }
     }
 }

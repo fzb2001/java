@@ -80,6 +80,8 @@ public class LlmToolSelector implements ToolSelector {
                     .maxTokens(256)
                     .build());
 
+            context.getLlmCallStats().record(response);
+
             ToolSelection selection = selectionParser.parse(response.getContent(), candidates);
             log.info("LLM 选择工具: action={}, tool={}, 来源={}, 理由={}, 耗时={}ms",
                     action, selection.toolId(), selection.source(), selection.reason(),

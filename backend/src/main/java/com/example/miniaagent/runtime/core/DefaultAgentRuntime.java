@@ -2,6 +2,9 @@ package com.example.miniaagent.runtime.core;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
+import com.example.miniaagent.llm.LlmCallStats;
+import com.example.miniaagent.planner.model.ExecutionPlan;
+import com.example.miniaagent.planner.model.PlanStepStatus;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.core.lifecycle.RuntimeLifecycle;
 import lombok.RequiredArgsConstructor;
@@ -55,10 +58,37 @@ public class DefaultAgentRuntime implements AgentRuntime {
 
         result.setEndTime(System.currentTimeMillis());
         result.setDuration(result.getEndTime() - result.getStartTime());
+        backfillLlmStats(result, context);
 
         log.info("========== Runtime 执行结束 ==========");
         log.info("Duration: {}ms", result.getDuration());
 
         return result;
+    }
+
+    /**
+     * 回填 LLM 统计与工具调用次数
+     * <p>
+     * 放在 Runtime 而不是各个节点里，因为这里是两条链路（同步 / 流式）的唯一公共收口，
+     * 且此时计划已执行完、统计已累计完毕。
+     *
+     * @param result  执行结果
+     * @param context 上下文
+     */
+    private void backfillLlmStats(RuntimeResult result, AgentContext context) {
+        LlmCallStats stats = context.getLlmCallStats();
+        // 没有拿到 usage 时保持 null，不伪造 0——前端与以后的成本统计都需要区分「零消耗」和「未知」
+        result.setTokenUsage(stats.totalTokensOrNull());
+        result.setModelName(stats.modelNameOrNull());
+        result.setToolCalls(countSucceededSteps(result.getPlan()));
+    }
+
+    private Integer countSucceededSteps(ExecutionPlan plan) {
+        if (plan == null || plan.getSteps() == null) {
+            return null;
+        }
+        return (int) plan.getSteps().stream()
+                .filter(step -> step.getStatus() == PlanStepStatus.SUCCESS)
+                .count();
     }
 }

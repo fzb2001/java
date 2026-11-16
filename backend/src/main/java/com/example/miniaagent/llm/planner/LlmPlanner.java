@@ -89,6 +89,9 @@ public class LlmPlanner implements Planner {
                     .jsonMode(properties.isJsonMode())
                     .build());
 
+            // 先记账再解析：解析失败也消耗了 token，统计口径应与计费一致
+            context.getLlmCallStats().record(response);
+
             // 参数契约随 actions 一起传入，解析阶段据此校验 inputMapping
             ExecutionPlan plan = responseParser.parse(response.getContent(), actions);
 

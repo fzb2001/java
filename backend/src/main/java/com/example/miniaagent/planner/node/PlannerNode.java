@@ -38,6 +38,13 @@ public class PlannerNode implements PipelineNode {
         context.setExecutionPlan(plan);
         
         result.setPlan(plan);
+
+        // 进度回调只做播报，任何异常都不能影响执行
+        try {
+            context.getProgressListener().onPlanReady(plan);
+        } catch (Exception e) {
+            log.warn("计划进度回调失败，已忽略: {}", e.getMessage());
+        }
         
         log.info("ExecutionPlan stored in context, steps: {}", plan.getStepCount());
         
