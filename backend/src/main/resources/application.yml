@@ -47,6 +47,8 @@ app:
     api-key: ${LLM_API_KEY:${DISW_API_KEY:}}
     model: ${LLM_MODEL:deepseek-flash}
     temperature: 0.2
+    # 规划温度固定 0：规划是分类判断，采样随机性会让「要不要工具」抖动
+    plan-temperature: ${LLM_PLAN_TEMPERATURE:0}
     # 回答改为 markdown 直出后篇幅会变长，1024 容易在末尾被截断
     max-tokens: ${LLM_MAX_TOKENS:2048}
     timeout-ms: 30000

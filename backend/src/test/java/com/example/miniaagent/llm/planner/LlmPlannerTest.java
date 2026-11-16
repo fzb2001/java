@@ -74,6 +74,61 @@ class LlmPlannerTest {
     }
 
     @Test
+    void generatePlan_emptySteps_usesEmptyPlanNotFallback() {
+        // 关键：模型明确说「不需要工具」时必须采信，不能回退成三步
+        FakeLlmClient client = new FakeLlmClient("""
+                {"name":"直接回答","goal":"回答用户问题，无需查询服务器数据","steps":[]}
+                """);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+
+        ExecutionPlan plan = planner.generatePlan(agent(), context());
+
+        assertEquals(1, client.calls);
+        assertEquals(0, plan.getStepCount(), "空计划不能被回退成规则三步");
+        assertEquals("直接回答", plan.getName());
+    }
+
+    @Test
+    void generatePlan_promptContainsNoToolRules() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+
+        planner.generatePlan(agent(), context());
+
+        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
+        assertTrue(systemPrompt.contains("不需要工具 → steps 必须是空数组 []"), "必须告诉模型可以不调工具");
+        assertTrue(systemPrompt.contains("拿不准时生成步骤"), "必须保留安全默认，避免把一切都判成空计划");
+        assertTrue(systemPrompt.contains("承接上文继续查"), "追问属于需要工具的场景");
+        assertTrue(systemPrompt.indexOf("第一步：判断") < systemPrompt.indexOf("可用 action 及参数契约"),
+                "判断要写在 JSON 模板与 action 契约之前，否则模型会先想着填步骤");
+    }
+
+    @Test
+    void generatePlan_promptContainsEmptyPlanExample() {
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+
+        planner.generatePlan(agent(), context());
+
+        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
+        assertTrue(systemPrompt.contains("\"steps\":[]"), "缺少可照抄的空计划示例，小模型很难输出正确形态");
+        assertTrue(systemPrompt.contains("直接回答"), "示例里要有 name 提示");
+    }
+
+    @Test
+    void generatePlan_usesDeterministicTemperature() {
+        // 规划是分类判断：实测 1.5B 在 0.2 下同一句话会时而空计划时而三步，必须固定 0
+        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
+        LlmProperties properties = properties(true);
+        LlmPlanner planner = new LlmPlanner(client, properties, parser(), catalog, new DefaultPlanner());
+
+        planner.generatePlan(agent(), context());
+
+        assertEquals(0.0D, client.lastRequest.getTemperature());
+        assertEquals(0.2D, properties.getTemperature(), "作答温度不受影响");
+    }
+
+    @Test
     void generatePlan_disabled_doesNotCallLlm() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
         LlmProperties disabled = properties(false);

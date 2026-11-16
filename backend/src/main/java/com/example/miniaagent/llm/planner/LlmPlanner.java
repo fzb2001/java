@@ -44,6 +44,11 @@ public class LlmPlanner implements Planner {
      */
     private static final int MAX_SCHEMA_FIELDS_PER_LINE = 12;
 
+    /**
+     * 日志里展示用户输入的最大长度：目的是判断「这句为什么被判定不需要工具」，不需要全文
+     */
+    private static final int MAX_LOG_INPUT_CHARS = 40;
+
     private final LlmClient llmClient;
     private final LlmProperties properties;
     private final PlanResponseParser responseParser;
@@ -84,7 +89,7 @@ public class LlmPlanner implements Planner {
                     .messages(List.of(
                             LlmMessage.system(buildSystemPrompt(actions)),
                             LlmMessage.user(buildUserPrompt(agent, context))))
-                    .temperature(properties.getTemperature())
+                    .temperature(properties.getPlanTemperature())
                     .maxTokens(properties.getMaxTokens())
                     .jsonMode(properties.isJsonMode())
                     .build());
@@ -96,8 +101,15 @@ public class LlmPlanner implements Planner {
             ExecutionPlan plan = responseParser.parse(response.getContent(), actions);
 
             Integer tokens = response.getUsage() != null ? response.getUsage().getTotalTokens() : null;
-            log.info("LLM 规划完成: model={}, steps={}, tokens={}, 耗时={}ms",
-                    response.getModel(), plan.getStepCount(), tokens, System.currentTimeMillis() - start);
+            log.info("LLM 规划完成: model={}, steps={}, 判定={}, tokens={}, 耗时={}ms",
+                    response.getModel(), plan.getStepCount(),
+                    plan.getStepCount() == 0 ? "直接回答（不调用工具）" : "调用工具",
+                    tokens, System.currentTimeMillis() - start);
+            if (plan.getStepCount() == 0) {
+                // 排查「该查没查 / 不该查却查」的唯一线索：记下被判定为空计划的输入
+                log.info("LLM 判定无需工具: traceId={}, 请求=\"{}\"",
+                        context.getTraceId(), abbreviate(context.getUserInput(), MAX_LOG_INPUT_CHARS));
+            }
             return plan;
         } catch (Exception e) {
             if (!properties.isAllowFallback()) {
@@ -125,22 +137,38 @@ public class LlmPlanner implements Planner {
     }
 
     private String buildSystemPrompt(List<ActionDescriptor> actions) {
-        StringBuilder prompt = new StringBuilder(1024);
-        prompt.append("你是任务规划器。根据用户请求和可用能力生成执行计划。\n")
-                .append("只输出 JSON，不要 markdown 代码块，不要任何解释。\n\n")
-                .append("JSON 结构：\n")
+        StringBuilder prompt = new StringBuilder(1792);
+        // 判断放在最前：小模型对开头和示例最敏感，把「有没有可能不调工具」写在 JSON 模板之前，
+        // 否则先看到 "steps":[...] 就会本能地往里填步骤
+        prompt.append("你是任务规划器。先判断这次要不要调用工具，再输出 JSON。\n\n")
+                .append("【第一步：判断】\n")
+                .append("- 不需要工具 → steps 必须是空数组 []。典型情况：\n")
+                .append("  · 问题以「什么是」「为什么」「怎么办」「有什么区别」「一般」「怎么理解」开头或在问原理，\n")
+                .append("    即使里面出现 CPU、内存、负载这些词，也属于解释概念，不需要工具\n")
+                .append("  · 「你好」「谢谢」「再见」这类打招呼、道谢、告别\n")
+                .append("  · 问你是谁、你能做什么、你有哪些能力\n")
+                .append("  · 与服务器监控无关的问题；只是评价或确认上一条回答\n")
+                .append("- 需要工具 → 生成 1-8 个步骤。判断标准是「用户要某台具体机器现在的数据」：\n")
+                .append("  · 出现 server-001 这类具体标识，或「这台」「我的服务器」「刚才那台」\n")
+                .append("  · 要求查询、巡检、体检、排查、诊断、分析异常、出报告、做对比\n")
+                .append("  · 承接上文继续查：那它呢、再看看磁盘、换一台\n")
+                .append("- 拿不准时生成步骤：多查一次只是慢，漏查会给错结论。\n\n")
+                .append("【第二步：输出 JSON】只输出 JSON，不要 markdown 代码块，不要任何解释。\n")
+                .append("不需要工具（steps 写空数组，字段不能省略）：\n")
+                .append("{\"name\":\"直接回答\",\"goal\":\"回答用户问题，无需查询服务器数据\",\"steps\":[]}\n")
+                .append("需要工具：\n")
                 .append("{\"name\":\"计划名称\",\"goal\":\"目标\",\"steps\":[")
                 .append("{\"name\":\"步骤名\",\"description\":\"这一步做什么\",")
                 .append("\"action\":\"ACTION\",\"inputMapping\":{\"参数名\":\"$.上游outputKey\"},")
                 .append("\"outputKey\":\"结果键\"}]}\n\n")
-                .append("可用 action 及参数契约：\n");
+                .append("可用 action 及参数契约（只有需要工具时才用）：\n");
         for (ActionDescriptor action : actions) {
             appendAction(prompt, action);
         }
 
-        prompt.append("\n规则：\n")
+        prompt.append("\n【步骤规则】\n")
                 .append("1. action 只能取上面列出的值\n")
-                .append("2. 步骤数量 1-8 个，按执行顺序排列，每一步都会被实际执行，不要生成多余的步骤\n")
+                .append("2. 步骤 1-8 个，按执行顺序排列，每一步都会被实际执行，不要生成多余的步骤\n")
                 .append("3. inputMapping 的键必须是该 action「输入参数」中列出的名字，不许翻译成中文、不许自造\n")
                 .append("4. inputMapping 的值二选一：\n")
                 .append("   - 引用本计划前面步骤的结果：\"$.<outputKey>\"；参数说明以 Object / List 开头的必须用这种\n")
@@ -150,7 +178,9 @@ public class LlmPlanner implements Planner {
                 .append("   不要写 \"$.serverId\" —— 那样会取不到值并悄悄退回默认服务器\n")
                 .append("6. 第一步通常不需要 inputMapping\n")
                 .append("7. outputKey 使用英文小驼峰，且不要重复\n")
-                .append("\n示例（用户要求分析 server-001 并出报告）：\n")
+                .append("\n示例一（用户说「你好」，不需要工具）：\n")
+                .append("{\"name\":\"直接回答\",\"goal\":\"回答用户问题，无需查询服务器数据\",\"steps\":[]}\n")
+                .append("\n示例二（用户要求分析 server-001 并出报告，需要工具）：\n")
                 .append("{\"name\":\"服务器指标分析\",\"goal\":\"分析 server-001 并出报告\",\"steps\":[")
                 .append("{\"name\":\"查询指标\",\"action\":\"QUERY_METRIC\",")
                 .append("\"inputMapping\":{\"serverId\":\"server-001\"},\"outputKey\":\"serverMetrics\"},")
@@ -158,7 +188,8 @@ public class LlmPlanner implements Planner {
                 .append("\"inputMapping\":{\"metrics\":\"$.serverMetrics\"},\"outputKey\":\"analysisResult\"},")
                 .append("{\"name\":\"生成报告\",\"action\":\"GENERATE_REPORT\",")
                 .append("\"inputMapping\":{\"metrics\":\"$.serverMetrics\",\"analysis\":\"$.analysisResult\"},")
-                .append("\"outputKey\":\"report\"}]}");
+                .append("\"outputKey\":\"report\"}]}\n")
+                .append("\n再强调一次：只有「不需要工具」时才写 steps: []，其余一律生成步骤。");
         return prompt.toString();
     }
 
@@ -223,5 +254,13 @@ public class LlmPlanner implements Planner {
 
     private String safe(String value) {
         return value == null ? "" : value;
+    }
+
+    private String abbreviate(String text, int maxChars) {
+        if (text == null) {
+            return "";
+        }
+        String single = text.replaceAll("\\s+", " ").trim();
+        return single.length() <= maxChars ? single : single.substring(0, maxChars) + "…";
     }
 }

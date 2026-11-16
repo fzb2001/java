@@ -34,9 +34,17 @@ public class LlmProperties {
     private String model = "deepseek-flash";
 
     /**
-     * 采样温度
+     * 采样温度（作答用）
      */
     private double temperature = 0.2D;
+
+    /**
+     * 规划采样温度
+     * <p>
+     * 固定 0：规划本质是「要不要工具 / 排几步」的分类判断，采样带来的随机性只会让结果抖动。
+     * 实测 1.5B 在 0.2 下同一句「你能做什么」会时而空计划、时而三步，降到 0 后完全稳定。
+     */
+    private double planTemperature = 0.0D;
 
     /**
      * 最大生成 token 数
