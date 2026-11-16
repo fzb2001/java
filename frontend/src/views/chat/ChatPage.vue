@@ -464,6 +464,12 @@ const send = async () => {
         userId
       },
       {
+        onPlan: (plan) => {
+          // 空计划不会触发任何 step 事件，不换文案就会一直停在「正在规划并执行…」
+          if (!plan.steps || plan.steps.length === 0) {
+            chat.patchMessageIn(convId, index, { stepText: '正在组织回答…' })
+          }
+        },
         onStep: (step) => {
           if (step.status !== 'RUNNING' || step.index === undefined || step.total === undefined) return
           const label = step.name || step.action || ''
