@@ -38,6 +38,9 @@ import java.util.StringJoiner;
  * <ul>
  *   <li><b>回答 = 模型输出，不是工具输出</b>：报告模板只是素材之一，形态由模型用 markdown 组织；
  *       前端按 markdown 渲染，所以这里不再清理 ** / 反引号 / 代码围栏</li>
+ *   <li><b>空计划也作答</b>：Planner 判定本次不需要工具时输出 `steps: []`，此时走「无实时数据」提示词，
+ *       要求模型声明未查询、不得编造数值（ADR-009）</li>
+ *   <li><b>有步骤却无结果时跳过</b>：那属于工具失败，不能用常识掩盖，也不该把异常藏进回答</li>
  *   <li><b>流式优先</b>：传输层注入了 {@link ExecutionProgressListener} 且
  *       {@code app.llm.stream-enabled=true} 时边生成边推送；同步接口走阻塞调用，行为不变</li>
  *   <li><b>插在 Persist 之前</b>（@Order(3)）：落库的 assistant 消息取自 {@code result.data}，
@@ -84,22 +87,30 @@ public class ResponderNode implements PipelineNode {
         ExecutionPlan plan = context.getExecutionPlan() != null
                 ? context.getExecutionPlan()
                 : result.getPlan();
-        if (plan == null || plan.getSteps() == null || plan.getSteps().isEmpty()) {
-            log.debug("无执行步骤，跳过作答");
+        if (plan == null) {
+            log.debug("无执行计划，跳过作答");
             return result;
         }
 
         String executionResults = formatStepResults(plan.getSteps());
-        if (!StringUtils.hasText(executionResults)) {
-            log.debug("没有工具结果可供作答，保留原始输出");
+        boolean hasToolResults = StringUtils.hasText(executionResults);
+        // 计划跑过步骤，却一个结果都没拿到：属异常，保留原始输出，不要用常识掩盖工具失败
+        if (!hasToolResults && plan.getStepCount() > 0) {
+            log.debug("计划有 {} 步但没有任何工具结果，保留原始输出", plan.getStepCount());
             return result;
+        }
+        // 剩下两种情况都继续作答：
+        // - 有工具结果：基于数据回答（既有行为）
+        // - 空计划（stepCount == 0）：模型判定本次不需要工具，用通用知识回答并声明未查询
+        if (!hasToolResults) {
+            log.debug("空计划，使用通用知识作答: traceId={}", context.getTraceId());
         }
 
         LlmRequest request = LlmRequest.builder()
                 .model(properties.getModel())
                 .messages(List.of(
-                        LlmMessage.system(buildSystemPrompt()),
-                        LlmMessage.user(buildUserPrompt(agent, context, executionResults))))
+                        LlmMessage.system(buildSystemPrompt(hasToolResults)),
+                        LlmMessage.user(buildUserPrompt(agent, context, executionResults, hasToolResults))))
                 .temperature(properties.getTemperature())
                 .maxTokens(properties.getMaxTokens())
                 .jsonMode(false)
@@ -266,20 +277,43 @@ public class ResponderNode implements PipelineNode {
                 && StringUtils.hasText(properties.getBaseUrl());
     }
 
-    private String buildSystemPrompt() {
+    /**
+     * 作答提示词
+     * <p>
+     * 有工具结果时用「基于数据回答」的规则；空计划时换成「无实时数据」的规则，
+     * 强制模型声明未查询、不得编造数值——否则用户会把通用建议当成实测结论。
+     *
+     * @param hasToolResults 本次执行是否拿到了工具结果
+     */
+    private String buildSystemPrompt(boolean hasToolResults) {
+        if (hasToolResults) {
+            return """
+                    你是服务器运维助手，基于已经执行完成的结果回答用户。
+                    规则：
+                    1. 用简体中文、Markdown 输出：可以用小标题、列表、表格、加粗。
+                    2. 数值只能来自「执行结果」，不得编造、估算或换算；执行结果里没有的数据，直接说明没有。
+                    3. 先给结论和原因，再给可执行的建议；只针对异常项展开，不要把全部指标罗列一遍。
+                    4. 「执行结果」只是素材：不要原样粘贴其中的等号分隔线、整段模板文字或代码块，用自己的话重新组织。
+                    5. 不要输出 JSON，也不要把上面这些规则再复述一遍。
+                    6. 简单问答控制在 300 字以内。
+                    """.strip();
+        }
         return """
-                你是服务器运维助手，基于已经执行完成的结果回答用户。
+                你是服务器运维助手。本次没有调用任何工具，用户的问题不依赖实时监控数据，请直接用通用知识回答。
                 规则：
-                1. 用简体中文、Markdown 输出：可以用小标题、列表、表格、加粗。
-                2. 数值只能来自「执行结果」，不得编造、估算或换算；执行结果里没有的数据，直接说明没有。
-                3. 先给结论和原因，再给可执行的建议；只针对异常项展开，不要把全部指标罗列一遍。
-                4. 「执行结果」只是素材：不要原样粘贴其中的等号分隔线、整段模板文字或代码块，用自己的话重新组织。
-                5. 不要输出 JSON，也不要把上面这些规则再复述一遍。
+                1. 第一句必须明确声明「本次未查询实时监控数据，以下为通用说明与建议」，再进入正文。
+                2. 不得编造任何具体数值：CPU / 内存 / 磁盘百分比、负载值、IP、服务器名、时间点；
+                   引用阈值时要说明这是常见经验值，不要说成「当前实测」。
+                3. 如果用户问的是某台服务器的实际情况，说明你没有查到数据，并在结尾用一句话提示：
+                   告诉我服务器 ID（如 server-001）和关注的指标，我可以去查。
+                4. 用简体中文、Markdown 输出：可以用小标题、列表、加粗；先给结论，再给可执行建议。
+                5. 不要套报告模板，不要输出 JSON，也不要把上面这些规则再复述一遍。
                 6. 简单问答控制在 300 字以内。
                 """.strip();
     }
 
-    private String buildUserPrompt(Agent agent, AgentContext context, String executionResults) {
+    private String buildUserPrompt(Agent agent, AgentContext context, String executionResults,
+                                   boolean hasToolResults) {
         StringBuilder prompt = new StringBuilder(512);
         prompt.append("Agent 名称: ").append(safe(agent.getName())).append('\n');
 
@@ -289,8 +323,13 @@ public class ResponderNode implements PipelineNode {
             prompt.append("历史对话（帮助理解指代与省略，不要照抄）：\n").append(history).append('\n');
         }
 
-        prompt.append("用户问题: ").append(safe(context.getUserInput())).append('\n')
-                .append("执行结果：\n").append(executionResults);
+        prompt.append("用户问题: ").append(safe(context.getUserInput())).append('\n');
+        // 保留固定标签：段落结构一致，模型不会因为少一段而换一种答法
+        if (hasToolResults) {
+            prompt.append("执行结果：\n").append(executionResults);
+        } else {
+            prompt.append("执行结果：本次没有调用任何工具，也没有可用的实时数据。");
+        }
         return prompt.toString();
     }
 
@@ -301,8 +340,14 @@ public class ResponderNode implements PipelineNode {
      * 单步超长时截断，避免多步叠加超出小模型上下文。
      */
     private String formatStepResults(List<PlanStep> steps) {
+        if (steps == null || steps.isEmpty()) {
+            return "";
+        }
         StringJoiner joiner = new StringJoiner("\n");
         for (PlanStep step : steps) {
+            if (step == null) {
+                continue;
+            }
             Object value = step.getResult();
             if (value == null) {
                 continue;

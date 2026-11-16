@@ -96,6 +96,9 @@ class ResponderNodeTest {
         assertEquals(0, client.calls);
     }
 
+    /**
+     * 计划有步骤却一个结果都没拿到 = 工具失败：不能用常识掩盖，也不该把异常藏进回答
+     */
     @Test
     void noStepResults_skips() {
         FakeLlmClient client = new FakeLlmClient("修复建议");
@@ -110,7 +113,6 @@ class ResponderNodeTest {
         assertEquals(0, client.calls);
         assertEquals(REPORT, result.getData());
     }
-
     @Test
     void normalAnswer_replacesData() {
         FakeLlmClient client = new FakeLlmClient("  CPU 已到 95%，先扩容或限流，再观察 10 分钟。  ");
@@ -195,6 +197,72 @@ class ResponderNodeTest {
         RuntimeResult result = node.execute(agent(), context(), successfulResult(REPORT));
 
         assertEquals(answer, result.getData(), "前端按 markdown 渲染，后端不得再删标记");
+    }
+
+    // ================= 空计划（判定不需要工具） =================
+
+    @Test
+    void emptyPlan_answersWithGeneralKnowledge() {
+        FakeLlmClient client = new FakeLlmClient("本次未查询实时监控数据，以下为通用说明。");
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        RuntimeResult result = node.execute(agent(), emptyPlanContext(), successfulResult(null));
+
+        assertEquals(1, client.calls, "空计划必须仍然调用模型作答，而不是直接返回");
+        assertEquals("本次未查询实时监控数据，以下为通用说明。", result.getData());
+    }
+
+    @Test
+    void emptyPlan_userPromptHasNoToolPlaceholder() {
+        FakeLlmClient client = new FakeLlmClient("好的");
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        node.execute(agent(), emptyPlanContext(), successfulResult(null));
+
+        String userPrompt = client.lastRequest.getMessages().get(1).getContent();
+        assertTrue(userPrompt.contains("本次没有调用任何工具"), "要明确告诉模型没有工具结果，而不是留一段空的");
+        assertFalse(userPrompt.contains("[QUERY_METRIC]"), "空计划不该出现任何工具标签");
+    }
+
+    @Test
+    void emptyPlan_systemPromptRequiresDisclaimer() {
+        FakeLlmClient client = new FakeLlmClient("好的");
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        node.execute(agent(), emptyPlanContext(), successfulResult(null));
+
+        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
+        assertTrue(systemPrompt.contains("未查询实时监控数据"), "必须要求声明未查询，避免用户把建议当实测");
+        assertTrue(systemPrompt.contains("不得编造"), "必须禁止编造具体数值");
+    }
+
+    @Test
+    void emptyPlan_keepsDataPromptForToolPath() {
+        // 对照：有工具结果时 system prompt 不应带上「无实时数据」那套规则
+        FakeLlmClient client = new FakeLlmClient("报告");
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        node.execute(agent(), context(), successfulResult(REPORT));
+
+        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
+        assertFalse(systemPrompt.contains("未查询实时监控数据"), "有数据时不应声明未查询");
+        assertTrue(systemPrompt.contains("数值只能来自"), "有数据时仍走原有规则");
+    }
+
+    @Test
+    void emptyPlan_streamsAnswerAndAggregates() {
+        FakeLlmClient client = FakeLlmClient.streaming("本次未查询实时数据，", "以下为通用建议。");
+        RecordingListener listener = new RecordingListener();
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        AgentContext context = emptyPlanContext();
+        context.setProgressListener(listener);
+
+        RuntimeResult result = node.execute(agent(), context, successfulResult(null));
+
+        assertEquals("本次未查询实时数据，以下为通用建议。", result.getData());
+        assertEquals(2, listener.deltas.size(), "空计划的流式路径同样要逐片推送");
+        assertEquals(1, client.streamCalls);
     }
 
     // ================= 流式路径 =================
@@ -345,6 +413,22 @@ class ResponderNodeTest {
         result.setData(data);
         result.setTraceId("trace-test");
         return result;
+    }
+
+    /**
+     * 空计划：Planner 判定本次不需要调用工具
+     */
+    private AgentContext emptyPlanContext() {
+        AgentContext context = new AgentContext();
+        context.setUserInput("你好");
+        context.setTraceId("trace-empty");
+
+        ExecutionPlan plan = new ExecutionPlan();
+        plan.setPlanId("plan-empty");
+        plan.setName("直接回答");
+        plan.setSteps(new ArrayList<>());
+        context.setExecutionPlan(plan);
+        return context;
     }
 
     /**

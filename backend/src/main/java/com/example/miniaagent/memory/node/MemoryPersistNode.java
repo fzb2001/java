@@ -84,7 +84,9 @@ public class MemoryPersistNode implements PipelineNode {
             data = context.getExecutionPlan().getResult();
         }
         if (data == null) {
-            return result.getMessage();
+            // 没有回答就不落 assistant 消息：以前这里回落到 message，会把英文
+            // "Execution completed successfully" 当成回答存进历史（关闭作答节点时尤其明显）
+            return null;
         }
         if (data instanceof String text) {
             return text;
