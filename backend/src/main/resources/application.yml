@@ -47,11 +47,16 @@ app:
     api-key: ${LLM_API_KEY:${DISW_API_KEY:}}
     model: ${LLM_MODEL:deepseek-flash}
     temperature: 0.2
-    max-tokens: 1024
+    # 回答改为 markdown 直出后篇幅会变长，1024 容易在末尾被截断
+    max-tokens: ${LLM_MAX_TOKENS:2048}
     timeout-ms: 30000
     # 端点不支持 response_format 时保持 false，仅靠提示词约束 JSON 输出
     json-mode: false
     allow-fallback: true
+    # 是否启用流式作答（仅流式接口生效，同步接口始终走阻塞调用）
+    stream-enabled: ${LLM_STREAM_ENABLED:true}
+    # 请求 stream_options.include_usage；Ollama 兼容端点不返回 usage，个别网关不认该字段，可关
+    stream-include-usage: ${LLM_STREAM_INCLUDE_USAGE:true}
     # 是否启用 LLM 工具选择（候选唯一时自动短路，不产生调用）
     tool-selection-enabled: ${LLM_TOOL_SELECTION_ENABLED:true}
     # 是否启用作答节点（关闭后 data 仍是最后一步工具输出）
@@ -62,7 +67,19 @@ app:
   memory:
     window-size: ${MEMORY_WINDOW_SIZE:10}
     title-max-length: 30
+  # 流式执行（SSE）：传输与线程相关配置，与 app.llm 分开
+  runtime:
+    stream:
+      timeout-ms: ${RUNTIME_STREAM_TIMEOUT_MS:180000}
+      core-pool-size: ${RUNTIME_STREAM_CORE_POOL_SIZE:4}
+      max-pool-size: ${RUNTIME_STREAM_MAX_POOL_SIZE:16}
+      queue-capacity: ${RUNTIME_STREAM_QUEUE_CAPACITY:64}
+      answer-flush-interval-ms: 40
+      answer-flush-chars: 64
 
 logging:
   level:
     org.springframework.web: info
+  # traceId 来自 MDC（流式执行线程通过 MdcTaskDecorator 传递），同步接口下为空
+  pattern:
+    level: "%5p [%X{traceId:-}]"

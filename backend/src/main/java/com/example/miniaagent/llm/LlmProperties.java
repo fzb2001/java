@@ -59,6 +59,22 @@ public class LlmProperties {
     private boolean allowFallback = true;
 
     /**
+     * 是否启用流式作答
+     * <p>
+     * 只对流式接口生效：同步接口 /execute 始终走阻塞调用，
+     * 关闭后流式接口会退化为「一次性返回完整回答」，行为仍可用。
+     */
+    private boolean streamEnabled = true;
+
+    /**
+     * 是否请求 {@code stream_options.include_usage}
+     * <p>
+     * OpenAI / DeepSeek 支持；Ollama 的 OpenAI 兼容端点不返回 usage，
+     * 个别网关对未知字段会直接 400，因此做成开关。
+     */
+    private boolean streamIncludeUsage = true;
+
+    /**
      * 是否启用 LLM 工具选择（关闭后工具选择全部走规则）
      */
     private boolean toolSelectionEnabled = true;

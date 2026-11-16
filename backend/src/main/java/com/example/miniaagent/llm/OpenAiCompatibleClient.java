@@ -1,13 +1,19 @@
 package com.example.miniaagent.llm;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import com.example.miniaagent.llm.stream.SseStreamParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,30 +42,14 @@ public class OpenAiCompatibleClient implements LlmClient {
 
     @Override
     public LlmResponse chat(LlmRequest request) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", StringUtils.hasText(request.getModel()) ? request.getModel() : properties.getModel());
-        body.put("messages", toWireMessages(request.getMessages()));
-        if (request.getTemperature() != null) {
-            body.put("temperature", request.getTemperature());
-        }
-        if (request.getMaxTokens() != null) {
-            body.put("max_tokens", request.getMaxTokens());
-        }
-        if (request.isJsonMode()) {
-            body.put("response_format", Map.of("type", "json_object"));
-        }
+        Map<String, Object> body = buildBody(request);
 
         long start = System.currentTimeMillis();
         try {
             String raw = restClient.post()
                     .uri("/chat/completions")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .headers(headers -> {
-                        // 未配置 Key 时不发送鉴权头，兼容内网免鉴权网关
-                        if (StringUtils.hasText(properties.getApiKey())) {
-                            headers.setBearerAuth(properties.getApiKey());
-                        }
-                    })
+                    .headers(this::applyAuth)
                     .body(body)
                     .retrieve()
                     .body(String.class);
@@ -79,6 +69,85 @@ public class OpenAiCompatibleClient implements LlmClient {
         }
     }
 
+    @Override
+    public LlmResponse streamChat(LlmRequest request, LlmStreamHandler handler) {
+        Map<String, Object> body = buildBody(request);
+        body.put("stream", true);
+        if (properties.isStreamIncludeUsage()) {
+            body.put("stream_options", Map.of("include_usage", true));
+        }
+
+        long start = System.currentTimeMillis();
+        try {
+            LlmResponse response = restClient.post()
+                    .uri("/chat/completions")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .headers(this::applyAuth)
+                    .body(body)
+                    .exchange((req, res) -> {
+                        if (res.getStatusCode().isError()) {
+                            throw new IOException("HTTP " + res.getStatusCode().value()
+                                    + " " + abbreviate(readAll(res.getBody())));
+                        }
+                        // 逐行读，不整体缓冲：setReadTimeout 是「读空闲超时」，正好符合 SSE 语义
+                        Reader reader = new InputStreamReader(res.getBody(), StandardCharsets.UTF_8);
+                        return new SseStreamParser(objectMapper, resolveModel(request)).parse(reader, handler);
+                    });
+
+            log.debug("LLM 流式调用完成: model={}, 耗时={}ms, 字符数={}, finishReason={}",
+                    response.getModel(), System.currentTimeMillis() - start,
+                    response.getContent() == null ? 0 : response.getContent().length(),
+                    response.getFinishReason());
+            return response;
+        } catch (LlmException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new LlmException("LLM 流式调用失败: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 构造请求体：chat 与 streamChat 共用，避免两份逻辑漂移
+     */
+    private Map<String, Object> buildBody(LlmRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", resolveModel(request));
+        body.put("messages", toWireMessages(request.getMessages()));
+        if (request.getTemperature() != null) {
+            body.put("temperature", request.getTemperature());
+        }
+        if (request.getMaxTokens() != null) {
+            body.put("max_tokens", request.getMaxTokens());
+        }
+        if (request.isJsonMode()) {
+            body.put("response_format", Map.of("type", "json_object"));
+        }
+        return body;
+    }
+
+    private String resolveModel(LlmRequest request) {
+        return StringUtils.hasText(request.getModel()) ? request.getModel() : properties.getModel();
+    }
+
+    private void applyAuth(HttpHeaders headers) {
+        // 未配置 Key 时不发送鉴权头，兼容内网免鉴权网关
+        if (StringUtils.hasText(properties.getApiKey())) {
+            headers.setBearerAuth(properties.getApiKey());
+        }
+    }
+
+    private String readAll(InputStream inputStream) {
+        if (inputStream == null) {
+            return "";
+        }
+        try {
+            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private List<Map<String, String>> toWireMessages(List<LlmMessage> messages) {
         if (messages == null || messages.isEmpty()) {
             throw new LlmException("LLM 请求缺少 messages");
@@ -90,36 +159,13 @@ public class OpenAiCompatibleClient implements LlmClient {
                 .toList();
     }
 
+    /**
+     * 解析非流式响应
+     * <p>
+     * 与流式入口共用同一个解析器，保证两边的字段读取口径一致。
+     */
     private LlmResponse parse(String raw) {
-        try {
-            JsonNode root = objectMapper.readTree(raw);
-            JsonNode choice = root.path("choices").path(0);
-            String content = choice.path("message").path("content").asText(null);
-            if (!StringUtils.hasText(content)) {
-                throw new LlmException("LLM 返回内容为空");
-            }
-
-            LlmUsage usage = null;
-            JsonNode usageNode = root.path("usage");
-            if (!usageNode.isMissingNode()) {
-                usage = LlmUsage.builder()
-                        .promptTokens(usageNode.path("prompt_tokens").asInt(0))
-                        .completionTokens(usageNode.path("completion_tokens").asInt(0))
-                        .totalTokens(usageNode.path("total_tokens").asInt(0))
-                        .build();
-            }
-
-            return LlmResponse.builder()
-                    .content(content)
-                    .model(root.path("model").asText(properties.getModel()))
-                    .finishReason(choice.path("finish_reason").asText(null))
-                    .usage(usage)
-                    .build();
-        } catch (LlmException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new LlmException("LLM 响应解析失败: " + e.getMessage(), e);
-        }
+        return new SseStreamParser(objectMapper, properties.getModel()).parseFull(raw);
     }
 
     private String abbreviate(String text) {

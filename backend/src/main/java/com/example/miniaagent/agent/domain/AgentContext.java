@@ -1,8 +1,10 @@
 package com.example.miniaagent.agent.domain;
 
 import com.example.miniaagent.common.enums.State;
+import com.example.miniaagent.llm.LlmCallStats;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.runtime.core.lifecycle.LifecycleStage;
+import com.example.miniaagent.runtime.progress.ExecutionProgressListener;
 import lombok.Data;
 
 import java.util.ArrayList;
@@ -109,6 +111,19 @@ public class AgentContext {
     private List<ConversationTurn> conversationHistory = new ArrayList<>();
 
     /**
+     * 执行进度旁路监听器（由传输层注入，默认空实现）
+     * <p>
+     * 只有流式接口会设置它；同步接口与单测保持默认值，执行链行为完全不变。
+     * 它不是业务数据，不参与任何决策，只往外播报「进行到哪一步、生成了哪些字」。
+     */
+    private ExecutionProgressListener progressListener = ExecutionProgressListener.NOOP;
+
+    /**
+     * LLM 调用统计（懒创建，供 Planner / ToolSelector / Responder 累计 token 与模型名）
+     */
+    private LlmCallStats llmCallStats;
+
+    /**
      * 获取变量值
      *
      * @param key 变量名
@@ -180,5 +195,29 @@ public class AgentContext {
             executionHistory = new ExecutionHistory();
         }
         return executionHistory;
+    }
+
+    /**
+     * 获取进度监听器，null 时回落空实现
+     * <p>
+     * 手写此方法是为了做 null 兜底：即使某处显式 set 了 null，调用方也不会 NPE。
+     * Lombok 检测到同名方法后会跳过生成。
+     *
+     * @return 永不返回 null
+     */
+    public ExecutionProgressListener getProgressListener() {
+        return progressListener == null ? ExecutionProgressListener.NOOP : progressListener;
+    }
+
+    /**
+     * 获取 LLM 调用统计，不存在则创建
+     *
+     * @return LlmCallStats 实例
+     */
+    public LlmCallStats getLlmCallStats() {
+        if (llmCallStats == null) {
+            llmCallStats = new LlmCallStats();
+        }
+        return llmCallStats;
     }
 }
