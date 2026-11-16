@@ -8,10 +8,13 @@ import com.example.miniaagent.llm.LlmMessage;
 import com.example.miniaagent.llm.LlmProperties;
 import com.example.miniaagent.llm.LlmRequest;
 import com.example.miniaagent.llm.LlmResponse;
+import com.example.miniaagent.llm.LlmStreamHandler;
+import com.example.miniaagent.llm.stream.SseStreamParser;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.pipeline.PipelineNode;
+import com.example.miniaagent.runtime.progress.ExecutionProgressListener;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,12 +35,15 @@ import java.util.StringJoiner;
  * （模型只参与规划与选工具，且看不到工具结果）。本节点补上「作答」这个位置。
  * <p>
  * 设计取舍：
- * - **插在 Persist 之前**（@Order(3)）：{@code MemoryPersistNode} 落库的 assistant 消息取自
- *   {@code RuntimeResult.data}，只有先作答才能把回答写进会话历史
- * - **报告是否透传交给模型**：prompt 里明确「用户要报告就原样返回」，由模型判断，不加规则开关；
- *   这样「生成报告」和「怎么修复」能用同一套链路
- * - **只引用不编造**：数值必须来自工具结果，报告里的数字不允许被改写或估算
- * - **失败绝不阻断**：未启用 / 执行失败 / 调用异常 / 空输出时保留原始工具输出，行为与改造前一致
+ * <ul>
+ *   <li><b>回答 = 模型输出，不是工具输出</b>：报告模板只是素材之一，形态由模型用 markdown 组织；
+ *       前端按 markdown 渲染，所以这里不再清理 ** / 反引号 / 代码围栏</li>
+ *   <li><b>流式优先</b>：传输层注入了 {@link ExecutionProgressListener} 且
+ *       {@code app.llm.stream-enabled=true} 时边生成边推送；同步接口走阻塞调用，行为不变</li>
+ *   <li><b>插在 Persist 之前</b>（@Order(3)）：落库的 assistant 消息取自 {@code result.data}，
+ *       只有先作答才能把回答写进会话历史</li>
+ *   <li><b>失败绝不阻断主流程</b>：作答失败不抛异常、不把执行判成失败</li>
+ * </ul>
  * <p>
  * 符合 AP-007: Node 之间只通过 AgentContext 共享数据
  */
@@ -53,9 +59,9 @@ public class ResponderNode implements PipelineNode {
     private static final int MAX_STEP_RESULT_CHARS = 1200;
 
     /**
-     * 报告前缀的最大长度：超过这个长度说明前面是正常内容，不是「生成报告：」这类标签
+     * 输出被截断的 finish_reason
      */
-    private static final int MAX_PREAMBLE_CHARS = 20;
+    private static final String FINISH_LENGTH = "length";
 
     private final LlmClient llmClient;
     private final LlmProperties properties;
@@ -89,34 +95,168 @@ public class ResponderNode implements PipelineNode {
             return result;
         }
 
+        LlmRequest request = LlmRequest.builder()
+                .model(properties.getModel())
+                .messages(List.of(
+                        LlmMessage.system(buildSystemPrompt()),
+                        LlmMessage.user(buildUserPrompt(agent, context, executionResults))))
+                .temperature(properties.getTemperature())
+                .maxTokens(properties.getMaxTokens())
+                .jsonMode(false)
+                .build();
+
+        ExecutionProgressListener listener = context.getProgressListener();
+        if (listener.streamsAnswer() && properties.isStreamEnabled()) {
+            return streamAnswer(request, context, result, listener);
+        }
+        return blockingAnswer(request, context, result, true);
+    }
+
+    /**
+     * 流式作答：边生成边推给前端
+     */
+    private RuntimeResult streamAnswer(LlmRequest request, AgentContext context, RuntimeResult result,
+                                       ExecutionProgressListener listener) {
+        long start = System.currentTimeMillis();
+        StringBuilder accumulated = new StringBuilder();
+        boolean truncated = false;
+
+        try {
+            LlmResponse response = llmClient.streamChat(request, new LlmStreamHandler() {
+                @Override
+                public void onContent(String delta) {
+                    if (!StringUtils.hasText(delta)) {
+                        return;
+                    }
+                    accumulated.append(delta);
+                    // 客户端断开时写 SSE 会抛异常，不能让它打断读取
+                    notifyQuietly(() -> listener.onAnswerDelta(delta));
+                }
+
+                @Override
+                public boolean isCancelled() {
+                    return listener.isCancelled();
+                }
+            });
+
+            context.getLlmCallStats().record(response);
+            truncated = isTruncated(response.getFinishReason()) || listener.isCancelled();
+            if (truncated) {
+                log.warn("作答被中断: traceId={}, finishReason={}, 已输出={} 字",
+                        context.getTraceId(), response.getFinishReason(), accumulated.length());
+            }
+        } catch (Exception e) {
+            truncated = true;
+            if (accumulated.length() == 0) {
+                // 一次增量都没拿到：可能是端点拒绝 stream 参数（部分中转网关），退回阻塞调用再试一次
+                log.warn("流式作答失败且无增量，改走阻塞调用: traceId={}, error={}",
+                        context.getTraceId(), e.getMessage());
+                return blockingFallback(request, context, result, listener);
+            }
+            log.warn("流式作答中断，保留已输出内容: traceId={}, 已输出={} 字, error={}",
+                    context.getTraceId(), accumulated.length(), e.getMessage());
+        }
+
+        return finishAnswer(result, context, listener, accumulated.toString(), truncated, start);
+    }
+
+    /**
+     * 流式完全失败后的阻塞兜底
+     * <p>
+     * 与同步接口不同：这里**不再退回工具原始输出**。既然选了流式，回答就该来自模型；
+     * 拿一份报告模板顶上去，正是本次改造要消灭的形态。所以拿不到就明确置空，
+     * 由传输层回报「回答生成失败」。
+     */
+    private RuntimeResult blockingFallback(LlmRequest request, AgentContext context,
+                                           RuntimeResult result, ExecutionProgressListener listener) {
+        RuntimeResult fallback = blockingAnswer(request, context, result, false);
+        String text = fallback.getData() instanceof String value ? value : "";
+        boolean empty = !StringUtils.hasText(text);
+        if (!empty) {
+            // 一次性补推：前端至少能看到完整回答，而不是空着
+            notifyQuietly(() -> listener.onAnswerDelta(text));
+        }
+        notifyQuietly(() -> listener.onAnswerFinished(text, empty));
+        return fallback;
+    }
+
+    /**
+     * 阻塞作答：同步接口的既有行为
+     *
+     * @param allowToolFallback 拿不到回答时是否保留工具原始输出。
+     *                          同步接口为 true（兼容底线），流式兜底为 false
+     */
+    private RuntimeResult blockingAnswer(LlmRequest request, AgentContext context,
+                                         RuntimeResult result, boolean allowToolFallback) {
         long start = System.currentTimeMillis();
         try {
-            LlmResponse response = llmClient.chat(LlmRequest.builder()
-                    .model(properties.getModel())
-                    .messages(List.of(
-                            LlmMessage.system(buildSystemPrompt()),
-                            LlmMessage.user(buildUserPrompt(agent, context, executionResults))))
-                    .temperature(properties.getTemperature())
-                    .maxTokens(properties.getMaxTokens())
-                    .jsonMode(false)
-                    .build());
-
-            String answer = response.getContent() == null ? "" : response.getContent().trim();
+            LlmResponse response = llmClient.chat(request);
+            context.getLlmCallStats().record(response);
+            String answer = clean(response.getContent());
             if (!StringUtils.hasText(answer)) {
-                log.warn("作答为空，保留原始工具输出: traceId={}", context.getTraceId());
+                if (allowToolFallback) {
+                    // 兼容底线：同步路径没有流可推，保留工具原始输出，保证演示与 CI 有结果
+                    log.warn("作答为空，保留原始工具输出: traceId={}", context.getTraceId());
+                } else {
+                    result.setData("");
+                }
                 return result;
             }
-            // 展示层是纯文本：小模型的「生成报告：」前缀和 ``` 代码围栏都会破坏排版，统一清理
-            answer = normalize(stripPreamble(answer));
             result.setData(answer);
-            Integer tokens = response.getUsage() != null ? response.getUsage().getTotalTokens() : null;
-            log.info("作答完成: model={}, tokens={}, 长度={}, 耗时={}ms",
-                    response.getModel(), tokens, answer.length(), System.currentTimeMillis() - start);
+            log.info("作答完成: model={}, 长度={}, 耗时={}ms",
+                    response.getModel(), answer.length(), System.currentTimeMillis() - start);
             return result;
         } catch (Exception e) {
-            // 作答是增强能力：失败时保留工具原始输出，保证演示与 CI 始终有结果
-            log.warn("作答失败，保留原始工具输出: traceId={}, error={}", context.getTraceId(), e.getMessage());
+            if (allowToolFallback) {
+                log.warn("作答失败，保留原始工具输出: traceId={}, error={}", context.getTraceId(), e.getMessage());
+            } else {
+                log.warn("作答失败: traceId={}, error={}", context.getTraceId(), e.getMessage());
+                result.setData("");
+            }
             return result;
+        }
+    }
+
+    /**
+     * 收口流式结果
+     * <p>
+     * 与阻塞路径的差异：一条增量都没有时**不接受**工具原始输出当回答
+     * （那正是本次改造要消灭的形态），而是置空，让传输层回报「回答生成失败」。
+     */
+    private RuntimeResult finishAnswer(RuntimeResult result, AgentContext context,
+                                       ExecutionProgressListener listener, String raw,
+                                       boolean truncated, long start) {
+        String answer = clean(raw);
+        if (!StringUtils.hasText(answer)) {
+            result.setData("");
+            notifyQuietly(() -> listener.onAnswerFinished("", true));
+            log.warn("作答未产生任何内容: traceId={}", context.getTraceId());
+            return result;
+        }
+        result.setData(answer);
+        notifyQuietly(() -> listener.onAnswerFinished(answer, truncated));
+        log.info("流式作答完成: 长度={}, truncated={}, 耗时={}ms",
+                answer.length(), truncated, System.currentTimeMillis() - start);
+        return result;
+    }
+
+    private boolean isTruncated(String finishReason) {
+        return FINISH_LENGTH.equals(finishReason)
+                || SseStreamParser.FINISH_INTERRUPTED.equals(finishReason);
+    }
+
+    /**
+     * 只做 trim，不做任何标记清理——前端按 markdown 渲染
+     */
+    private String clean(String content) {
+        return content == null ? "" : content.trim();
+    }
+
+    private void notifyQuietly(Runnable action) {
+        try {
+            action.run();
+        } catch (Exception e) {
+            log.debug("作答进度回调失败，已忽略: {}", e.getMessage());
         }
     }
 
@@ -127,16 +267,17 @@ public class ResponderNode implements PipelineNode {
     }
 
     private String buildSystemPrompt() {
-        return "你是服务器运维助手，负责基于已经执行完成的结果回答用户。\n"
-                + "规则：\n"
-                + "1. 用户明确要求「生成报告 / 巡检 / 体检 / 出一份报告」时，从报告第一行（等号分隔线）开始原样输出，"
-                + "不要写「生成报告：」这类前缀，也不要改写、摘要或补充结尾。\n"
-                + "2. 用户是在提问或追问（例如「怎么修复」「为什么这么高」「严不严重」）时，直接回答这个问题。\n"
-                + "3. 回答必须引用执行结果里的具体服务器与数值（例如「server-003 内存 88%」），"
-                + "并且只针对异常项给建议，不要把所有指标都罗列一遍。\n"
-                + "4. 只能使用执行结果中出现的数值，不得编造、估算或改写数字；没有的数据就直接说明没有。\n"
-                + "5. 纯文本输出：不要 JSON、不要 markdown 代码块、不要复述这些规则。\n"
-                + "6. 非报告场景控制在 300 字以内。\n";
+        return """
+                你是服务器运维助手，基于已经执行完成的结果回答用户。
+                规则：
+                1. 用简体中文回答，输出 Markdown：可以用小标题、列表、表格、加粗来组织信息。
+                2. 数值只能来自「执行结果」：不得编造、估算、换算或改写任何数字；执行结果里没有的数据，直接说明没有。
+                3. 先给结论和原因，再给可执行的建议；只针对异常项展开，不要把全部指标罗列一遍。
+                4. 用户要求「报告 / 巡检 / 体检」时，用 Markdown 组织一份结构清晰的巡检结论（可以用表格），
+                   不要输出用 ==== 或 ---- 分隔线包裹的模板文本。
+                5. 不要输出 JSON，不要复述这些规则。
+                6. 篇幅按问题复杂度决定；简单问答控制在 300 字以内。
+                """.strip();
     }
 
     private String buildUserPrompt(Agent agent, AgentContext context, String executionResults) {
@@ -192,48 +333,6 @@ public class ResponderNode implements PipelineNode {
             return text;
         }
         return text.substring(0, MAX_STEP_RESULT_CHARS) + "…（已截断）";
-    }
-
-    /**
-     * 清理展示层不需要的标记
-     * <p>
-     * 前端是纯文本渲染（保留换行，不解析 markdown）：
-     * ``` 围栏、**加粗**、行内 `code` 都会显示成裸符号，这里去掉标记、保留内容。
-     */
-    private String normalize(String text) {
-        return text.replaceAll("(?m)^\\s*```[a-zA-Z]*\\s*$\\n?", "")
-                .replace("**", "")
-                .replaceAll("`([^`\\n]+)`", "$1")
-                .trim();
-    }
-
-    /**
-     * 去掉报告前的短前缀
-     * <p>
-     * 小模型即使被要求「原样输出」，也常写成「生成报告：\n\n========== …」，
-     * 这会让结构化报告退化成普通文本（前端认不出分隔线）。这里只在报告起始行之前
-     * 是很短的标签（≤20 字）时裁掉前缀，其余情况原样保留，避免误伤正常回答。
-     *
-     * @param answer 模型输出（已 trim）
-     * @return 去掉前缀后的文本；不像报告时原样返回
-     */
-    private String stripPreamble(String answer) {
-        String[] lines = answer.split("\n", -1);
-        int limit = Math.min(lines.length, 3);
-        for (int i = 0; i < limit; i++) {
-            if (!lines[i].trim().matches("^={5,}.*={5,}$")) {
-                continue;
-            }
-            if (i == 0) {
-                return answer;
-            }
-            String prefix = String.join(" ", java.util.Arrays.copyOfRange(lines, 0, i)).trim();
-            if (prefix.length() > MAX_PREAMBLE_CHARS) {
-                return answer;
-            }
-            return String.join("\n", java.util.Arrays.copyOfRange(lines, i, lines.length)).trim();
-        }
-        return answer;
     }
 
     private String safe(String value) {

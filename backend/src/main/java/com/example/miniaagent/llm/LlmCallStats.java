@@ -38,10 +38,15 @@ public class LlmCallStats {
         LlmUsage usage = response.getUsage();
         if (usage != null) {
             lastUsage = usage;
-            promptTokens.addAndGet(usage.getPromptTokens());
-            completionTokens.addAndGet(usage.getCompletionTokens());
-            totalTokens.addAndGet(usage.getTotalTokens());
+            // LlmUsage 的字段是包装类型，端点可能只给 total 或干脆缺项，不能直接拆箱
+            promptTokens.addAndGet(intOrZero(usage.getPromptTokens()));
+            completionTokens.addAndGet(intOrZero(usage.getCompletionTokens()));
+            totalTokens.addAndGet(intOrZero(usage.getTotalTokens()));
         }
+    }
+
+    private int intOrZero(Integer value) {
+        return value == null ? 0 : value;
     }
 
     /**

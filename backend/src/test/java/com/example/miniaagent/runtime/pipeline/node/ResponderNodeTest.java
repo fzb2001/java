@@ -8,13 +8,16 @@ import com.example.miniaagent.llm.LlmException;
 import com.example.miniaagent.llm.LlmProperties;
 import com.example.miniaagent.llm.LlmRequest;
 import com.example.miniaagent.llm.LlmResponse;
+import com.example.miniaagent.llm.LlmStreamHandler;
 import com.example.miniaagent.llm.LlmUsage;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
+import com.example.miniaagent.runtime.progress.ExecutionProgressListener;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -26,8 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 作答节点测试
  * <p>
- * 覆盖四类情况：未启用 / 前置条件不满足时保持原样；正常作答替换 data；
- * 模型异常或空输出时降级为原始工具输出；提示词确实带上了历史与工具结果。
+ * 覆盖三类路径：
+ * 1. 前置条件不满足 / 同步路径失败 → 保持原样（兼容底线）
+ * 2. 同步作答 → 替换 data，markdown 标记原样保留
+ * 3. 流式作答 → 增量回调、聚合、中断与取消的收口规则
  */
 class ResponderNodeTest {
 
@@ -182,51 +187,115 @@ class ResponderNodeTest {
     }
 
     @Test
-    void reportPreamble_isStripped() {
-        FakeLlmClient client = new FakeLlmClient("生成报告：\n\n" + REPORT);
-        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
-
-        RuntimeResult result = node.execute(agent(), context(), successfulResult(REPORT));
-
-        String data = String.valueOf(result.getData());
-        assertTrue(data.startsWith("=========="), "报告应从分隔线开始，否则前端认不出结构");
-        assertFalse(data.contains("生成报告："), "短前缀应被裁掉");
-    }
-
-    @Test
-    void normalAnswer_isNotStripped() {
-        String answer = "建议先扩容，再观察十分钟。报告结尾的 ========== 仅供参考。";
+    void markdown_isPreservedVerbatim() {
+        String answer = "### 结论\n\n- **内存** 88%，超过 85% 阈值\n\n| 指标 | 值 |\n|---|---|\n| CPU | 71% |\n\n```sh\nfree -h\n```";
         FakeLlmClient client = new FakeLlmClient(answer);
         ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
 
         RuntimeResult result = node.execute(agent(), context(), successfulResult(REPORT));
 
-        assertEquals(answer, result.getData(), "非报告开头的回答必须原样保留");
+        assertEquals(answer, result.getData(), "前端按 markdown 渲染，后端不得再删标记");
+    }
+
+    // ================= 流式路径 =================
+
+    @Test
+    void streaming_pushesDeltasAndAggregatesData() {
+        FakeLlmClient client = FakeLlmClient.streaming("**CPU** ", "95%", "，先扩容。");
+        RecordingListener listener = new RecordingListener();
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        AgentContext context = context();
+        context.setProgressListener(listener);
+
+        RuntimeResult result = node.execute(agent(), context, successfulResult(REPORT));
+
+        assertEquals("**CPU** 95%，先扩容。", result.getData(), "data 应等于增量拼接结果");
+        assertEquals(List.of("**CPU** ", "95%", "，先扩容。"), listener.deltas, "增量顺序必须与模型输出一致");
+        assertEquals(0, client.calls, "流式路径不应再走阻塞调用");
+        assertEquals(1, client.streamCalls);
+        assertFalse(listener.truncated, "正常结束不应标记截断");
     }
 
     @Test
-    void codeFences_areRemoved() {
-        FakeLlmClient client = new FakeLlmClient("先执行：\n```sh\nfree -h\n```\n再看 swap。");
+    void streaming_notSupported_fallsBackToBlockingCall() {
+        // deltas 为 null 表示该客户端不支持流式：streamChat 直接抛异常，且没有任何增量
+        FakeLlmClient client = new FakeLlmClient("阻塞回答");
+        RecordingListener listener = new RecordingListener();
         ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
 
-        RuntimeResult result = node.execute(agent(), context(), successfulResult(REPORT));
+        AgentContext context = context();
+        context.setProgressListener(listener);
 
-        String data = String.valueOf(result.getData());
-        assertFalse(data.contains("```"), "代码围栏在纯文本界面会显示成裸反引号");
-        assertTrue(data.contains("free -h"), "围栏内的命令要保留");
+        RuntimeResult result = node.execute(agent(), context, successfulResult(REPORT));
+
+        assertEquals("阻塞回答", result.getData(), "零增量失败应退回阻塞调用，而不是给出空回答");
+        assertEquals(1, client.streamCalls);
+        assertEquals(1, client.calls);
     }
 
     @Test
-    void inlineMarkdown_isFlattened() {
-        FakeLlmClient client = new FakeLlmClient("1. **检查内存**\n2. 用 `top` 查看");
+    void streaming_partialFailure_keepsWrittenText() {
+        FakeLlmClient client = FakeLlmClient.streaming("第一段", "第二段");
+        client.streamFailWith = new LlmException("连接被重置");
+        RecordingListener listener = new RecordingListener();
         ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
 
+        AgentContext context = context();
+        context.setProgressListener(listener);
+
+        RuntimeResult result = node.execute(agent(), context, successfulResult(REPORT));
+
+        assertEquals("第一段第二段", result.getData(), "已推给前端的增量无法撤回，保留半截比清空更符合预期");
+        assertTrue(listener.truncated, "中断要标记 truncated");
+        assertTrue(Boolean.TRUE.equals(result.getSuccess()), "作答中断不能把执行判成失败");
+    }
+
+    @Test
+    void streaming_cancelled_keepsPartialText() {
+        FakeLlmClient client = FakeLlmClient.streaming("第一段", "第二段");
+        RecordingListener listener = new RecordingListener();
+        listener.cancelAfter = 1;
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        AgentContext context = context();
+        context.setProgressListener(listener);
+
+        RuntimeResult result = node.execute(agent(), context, successfulResult(REPORT));
+
+        assertEquals("第一段", result.getData(), "取消后不应继续累加");
+        assertTrue(listener.truncated);
+    }
+
+    @Test
+    void streaming_zeroDeltasAndBlockingAlsoFails_leavesEmptyData() {
+        // 流式：一条增量都没有；阻塞：也失败 → 不能退回工具报告（那正是要消灭的形态）
+        FakeLlmClient client = new FakeLlmClient(null);
+        client.failWith = new LlmException("模型不可用");
+        RecordingListener listener = new RecordingListener();
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        AgentContext context = context();
+        context.setProgressListener(listener);
+
+        RuntimeResult result = node.execute(agent(), context, successfulResult(REPORT));
+
+        assertEquals("", result.getData(), "没有任何模型输出时，不能把报告模板当成回答");
+        assertTrue(listener.truncated);
+        assertTrue(Boolean.TRUE.equals(result.getSuccess()), "作答失败不改变执行结果");
+    }
+
+    @Test
+    void noopListener_usesBlockingChatOnly() {
+        FakeLlmClient client = FakeLlmClient.streaming("流式回答");
+        ResponderNode node = new ResponderNode(client, properties(true, true), objectMapper);
+
+        // 同步接口不注入监听器 → AgentContext 默认 NOOP → streamsAnswer() 为 false
         RuntimeResult result = node.execute(agent(), context(), successfulResult(REPORT));
 
-        String data = String.valueOf(result.getData());
-        assertFalse(data.contains("**"), "纯文本界面不该出现加粗标记");
-        assertTrue(data.contains("检查内存"));
-        assertTrue(data.contains("用 top 查看"), "行内代码只去掉反引号");
+        assertEquals("阻塞回答", result.getData());
+        assertEquals(0, client.streamCalls, "同步路径不得走流式");
+        assertEquals(1, client.calls);
     }
 
     // ================= 构造辅助 =================
@@ -265,7 +334,7 @@ class ResponderNodeTest {
 
         ExecutionPlan plan = new ExecutionPlan();
         plan.setPlanId("plan-test");
-        plan.setSteps(new java.util.ArrayList<>(List.of(query, report)));
+        plan.setSteps(new ArrayList<>(List.of(query, report)));
         context.setExecutionPlan(plan);
         return context;
     }
@@ -278,15 +347,27 @@ class ResponderNodeTest {
         return result;
     }
 
+    /**
+     * 同步作答返回「阻塞回答」，流式按给定增量逐条推送
+     */
     private static class FakeLlmClient implements LlmClient {
 
         private final String content;
+        private List<String> deltas;
         private int calls;
+        private int streamCalls;
         private LlmRequest lastRequest;
         private RuntimeException failWith;
+        private RuntimeException streamFailWith;
 
         private FakeLlmClient(String content) {
             this.content = content;
+        }
+
+        private static FakeLlmClient streaming(String... deltas) {
+            FakeLlmClient client = new FakeLlmClient("阻塞回答");
+            client.deltas = List.of(deltas);
+            return client;
         }
 
         @Override
@@ -302,6 +383,63 @@ class ResponderNodeTest {
                     .finishReason("stop")
                     .usage(LlmUsage.builder().totalTokens(42).build())
                     .build();
+        }
+
+        @Override
+        public LlmResponse streamChat(LlmRequest request, LlmStreamHandler handler) {
+            streamCalls++;
+            lastRequest = request;
+            if (deltas == null) {
+                // 模拟「该 provider 不支持流式」：走 LlmClient 的 default 实现语义
+                throw new LlmException("provider 不支持流式输出");
+            }
+            StringBuilder aggregated = new StringBuilder();
+            for (String delta : deltas) {
+                handler.onContent(delta);
+                aggregated.append(delta);
+                if (handler.isCancelled()) {
+                    break;
+                }
+            }
+            if (streamFailWith != null) {
+                throw streamFailWith;
+            }
+            return LlmResponse.builder()
+                    .content(aggregated.toString())
+                    .model("fake-model")
+                    .finishReason("stop")
+                    .usage(LlmUsage.builder().totalTokens(42).build())
+                    .build();
+        }
+    }
+
+    /**
+     * 记录增量并可按需取消
+     */
+    private static class RecordingListener implements ExecutionProgressListener {
+
+        private final List<String> deltas = new ArrayList<>();
+        private boolean truncated;
+        private int cancelAfter = -1;
+
+        @Override
+        public boolean streamsAnswer() {
+            return true;
+        }
+
+        @Override
+        public void onAnswerDelta(String delta) {
+            deltas.add(delta);
+        }
+
+        @Override
+        public void onAnswerFinished(String fullText, boolean truncated) {
+            this.truncated = truncated;
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return cancelAfter > 0 && deltas.size() >= cancelAfter;
         }
     }
 }
