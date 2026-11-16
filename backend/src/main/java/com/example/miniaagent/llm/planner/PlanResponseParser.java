@@ -25,7 +25,8 @@ import java.util.UUID;
  * <p>
  * 负责把模型返回的文本转成领域对象，并做必要的契约校验：
  * - 容忍 ```json 代码块包裹
- * - 步骤数量 1-8
+ * - 步骤数量 0-8；**0 表示本次不需要调用工具**（模型直接作答）
+ * - steps 字段必须存在：缺失或 null 视为脏输出，不走「空计划」语义
  * - action 必须在当前可用能力列表内
  * - inputMapping 的参数名必须属于该 action 声明的输入参数
  * - inputMapping 的取值是 JsonPath（$.xxx）或标量字面量；结构型参数不接受字面量
@@ -40,7 +41,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PlanResponseParser {
 
-    private static final int MIN_STEPS = 1;
     private static final int MAX_STEPS = 8;
 
     /**
@@ -74,9 +74,11 @@ public class PlanResponseParser {
             throw new IllegalArgumentException("计划 JSON 解析失败: " + e.getMessage(), e);
         }
 
-        if (draft.getSteps() == null || draft.getSteps().size() < MIN_STEPS) {
-            throw new IllegalArgumentException("计划没有 steps");
+        // 缺字段或 null：模型没按契约回答，交给 LlmPlanner 回退规则计划（宁多查一次）
+        if (draft.getSteps() == null) {
+            throw new IllegalArgumentException("计划缺少 steps 字段");
         }
+        // 显式 []：模型主动声明本次不需要工具，放行后由 ResponderNode 直接作答（ADR-009）
         if (draft.getSteps().size() > MAX_STEPS) {
             throw new IllegalArgumentException("计划步骤过多: " + draft.getSteps().size());
         }

@@ -83,12 +83,40 @@ class PlanResponseParserTest {
     }
 
     @Test
-    void parse_emptySteps_throws() {
-        String raw = "{\"goal\":\"g\",\"steps\":[]}";
+    void parse_emptySteps_yieldsEmptyPlan() {
+        // 显式空数组 = 模型声明本次不需要工具，应放行（ADR-009）
+        String raw = "{\"name\":\"直接回答\",\"goal\":\"回答用户问题\",\"steps\":[]}";
 
+        ExecutionPlan plan = parser.parse(raw, actions);
+
+        assertEquals(0, plan.getStepCount());
+        assertEquals("直接回答", plan.getName());
+        assertEquals("回答用户问题", plan.getGoal());
+        assertEquals(PlanStatus.CREATED, plan.getStatus());
+        assertNotNull(plan.getPlanId());
+    }
+
+    @Test
+    void parse_missingStepsField_throws() {
+        // 字段缺失 = 模型没按契约回答，不能当成「不需要工具」
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> parser.parse(raw, actions));
-        assertTrue(e.getMessage().contains("没有 steps"));
+                () -> parser.parse("{\"goal\":\"g\"}", actions));
+        assertTrue(e.getMessage().contains("缺少 steps"));
+    }
+
+    @Test
+    void parse_nullSteps_throws() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> parser.parse("{\"goal\":\"g\",\"steps\":null}", actions));
+        assertTrue(e.getMessage().contains("缺少 steps"));
+    }
+
+    @Test
+    void parse_emptyObject_throws() {
+        // 乱码/跑偏的兜底：空对象不能被当成正常的空计划
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> parser.parse("{}", actions));
+        assertTrue(e.getMessage().contains("缺少 steps"));
     }
 
     @Test
