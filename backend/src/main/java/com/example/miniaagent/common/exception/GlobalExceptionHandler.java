@@ -11,6 +11,7 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 
 /**
  * 全局异常处理器
@@ -76,6 +77,22 @@ public class GlobalExceptionHandler {
     public ResponseEntity<R<Void>> handleNotReadableException(HttpMessageNotReadableException e) {
         log.warn("请求体解析失败: {}", e.getMessage());
         return ResponseEntity.badRequest().body(R.error(400, "请求体格式错误"));
+    }
+
+    /**
+     * 处理异步请求超时（SSE 场景）
+     * <p>
+     * SSE 连接超时是预期内的收尾：用户把页面挂着不动、或模型比预期慢。
+     * 按 WARN 记录即可，不该像未捕获异常那样打整页堆栈。
+     * <p>
+     * 客户端主动断开（关页面 / 断网）不走这里——写 SSE 失败已在
+     * {@code SseStreamSink} 内部吞掉并标记连接关闭，不会冒泡到执行链。
+     *
+     * @param e 异步请求超时异常
+     */
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public void handleAsyncTimeout(AsyncRequestTimeoutException e) {
+        log.warn("异步请求超时（SSE 可能已被客户端放弃）: {}", e.getMessage());
     }
 
     /**
