@@ -58,8 +58,8 @@ export interface ExecutionPlan {
 /**
  * 对应后端 RuntimeResult
  * <p>
- * tokenUsage / modelName / toolCalls 已在后端预留，但当前尚无写入方，
- * 实际返回为 null，前端仅在非空时展示。
+ * tokenUsage / modelName / toolCalls 已由 DefaultAgentRuntime 回填；
+ * 端点不返回 usage（如 Ollama 兼容端点）时仍为 null，所以只能「有值才展示」。
  */
 export interface RuntimeResult {
   success: boolean
@@ -94,4 +94,66 @@ export interface ChatMessageVO {
   content: string
   traceId?: string
   createTime?: string
+}
+
+// ================= SSE 流式执行事件 =================
+// 与后端 RuntimeStreamController / SseStreamSink 一一对应
+
+export interface StreamStartPayload {
+  v?: number
+  traceId: string
+  conversationId?: string
+  agentId?: number
+  startTime?: number
+}
+
+export interface StreamPlanStep {
+  stepId?: string
+  name?: string
+  action?: string
+  status?: string
+}
+
+/** 计划事件刻意不带各步结果：工具数据只喂给模型，不回显到前端 */
+export interface StreamPlanPayload {
+  planId?: string
+  name?: string
+  goal?: string
+  steps?: StreamPlanStep[]
+}
+
+export interface StreamStepPayload {
+  stepId?: string
+  name?: string
+  action?: string
+  status: string
+  index?: number
+  total?: number
+  durationMs?: number
+  errorMessage?: string
+}
+
+export interface StreamAnswerPayload {
+  delta: string
+}
+
+export interface StreamDonePayload {
+  success: boolean
+  traceId?: string
+  conversationId?: string
+  duration?: number
+  planStatus?: string | null
+  /** 完整回答：漏收 answer 帧时用它兜底校正 */
+  data: string
+  modelName?: string | null
+  tokenUsage?: number | null
+  toolCalls?: number | null
+  truncated?: boolean
+  plan?: ExecutionPlan
+}
+
+export interface StreamErrorPayload {
+  code: string
+  message: string
+  traceId?: string
 }

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { listConversationMessages } from '@/api'
 
-/** 一条消息：content 是这一轮的结论（用户原话或最终报告） */
+/** 一条消息：content 是这一轮的回答（用户原话，或模型流式输出的 markdown） */
 export interface ChatMessage {
   /** 服务端消息 ID，仅同步过来的消息才有 */
   id?: number
@@ -9,14 +9,24 @@ export interface ChatMessage {
   content: string
   /** 助手消息占位：正在执行 */
   loading?: boolean
+  /** 正在流式接收回答（内容会持续追加） */
+  streaming?: boolean
   /** 执行失败标记，用于样式区分 */
   failed?: boolean
+  /** 回答被中断（客户端断开、超时、token 用尽） */
+  truncated?: boolean
+  /** 执行进度文案，如「正在执行 2/3 步」 */
+  stepText?: string
   /** 本轮执行的 traceId，可用于反查轨迹（M2） */
   traceId?: string
   /** 本轮耗时（毫秒） */
   duration?: number
-  /** 计划状态，如 COMPLETED / FAILED */
+  /** 计划状态，如 FINISHED / FAILED */
   planStatus?: string
+  /** 本轮 token 用量；端点不返回 usage 时为空 */
+  tokenUsage?: number | null
+  /** 本轮使用的模型名 */
+  modelName?: string | null
   /** 消息时间，ISO-8601 字符串 */
   createTime?: string
 }
@@ -36,6 +46,14 @@ export interface Conversation {
 
 const STORAGE_KEY = 'mini-agent-conversations'
 const ACTIVE_KEY = 'mini-agent-active-id'
+
+/**
+ * 流式期间的持久化节流句柄
+ * <p>
+ * 每个增量都全量 JSON.stringify 会把主线程卡住（报告动辄几百字 × 每秒十几次），
+ * 所以攒 300ms 写一次；最后一次由 done/error 里的即时 persist 兜底。
+ */
+let persistTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 优先生成标准 UUID（后端 conversation.id 为 VARCHAR(64)，UUID 36 位） */
 function uid(): string {
@@ -105,6 +123,15 @@ export const useChatStore = defineStore('chat', {
       }
     },
 
+    /** 在流式期间使用：合并多次写入成一次 localStorage 落盘 */
+    persistSoon() {
+      if (persistTimer) clearTimeout(persistTimer)
+      persistTimer = setTimeout(() => {
+        persistTimer = null
+        this.persist()
+      }, 300)
+    },
+
     /**
      * 恢复上次打开的会话
      * <p>
@@ -165,13 +192,34 @@ export const useChatStore = defineStore('chat', {
       this.persist()
     },
 
-    /** 更新指定消息（按索引），用于把 loading 占位替换为结果 */
-    patchMessage(index: number, patch: Partial<ChatMessage>) {
-      const conv = this.active
+    /**
+     * 按会话 ID 更新指定消息
+     * <p>
+     * 与 patchMessage 的区别：显式带会话 ID。流式回答要跑十几秒，
+     * 期间用户完全可能切到别的会话——按 activeId 写会把结果落到错误的会话里。
+     */
+    patchMessageIn(conversationId: string, index: number, patch: Partial<ChatMessage>) {
+      const conv = this.conversations.find((c) => c.id === conversationId)
       if (!conv || !conv.messages[index]) return
       Object.assign(conv.messages[index], patch)
       conv.updatedAt = Date.now()
-      this.persist()
+      this.persistSoon()
+    },
+
+    /** 向指定消息追加增量文本（流式回答专用） */
+    appendMessageContent(conversationId: string, index: number, delta: string) {
+      if (!delta) return
+      const conv = this.conversations.find((c) => c.id === conversationId)
+      const message = conv?.messages[index]
+      if (!conv || !message) return
+      message.content += delta
+      conv.updatedAt = Date.now()
+      this.persistSoon()
+    },
+
+    /** 更新指定消息（按索引），用于把 loading 占位替换为结果 */
+    patchMessage(index: number, patch: Partial<ChatMessage>) {
+      this.patchMessageIn(this.activeId, index, patch)
     },
 
     /** 更新当前会话最后一条消息 */

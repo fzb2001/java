@@ -121,17 +121,20 @@
               {{ m.role === 'user' ? userInitial : 'AI' }}
             </div>
 
-            <div class="msg-main" :class="{ 'has-report': m.role === 'assistant' && isReport(m.content) }">
+            <div class="msg-main">
               <template v-if="m.role === 'assistant'">
                 <div v-if="m.loading" class="bubble assistant">
                   <div class="thinking">
                     <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-                    <span class="thinking-text">Agent 正在规划并执行…</span>
+                    <span class="thinking-text">{{ m.stepText || 'Agent 正在规划并执行…' }}</span>
                   </div>
                 </div>
-                <ReportCard v-else-if="isReport(m.content)" :content="m.content" />
-                <div v-else class="bubble assistant" :class="{ 'is-failed': m.failed }">
-                  <p class="plain">{{ m.content }}</p>
+                <div
+                  v-else
+                  class="bubble assistant"
+                  :class="{ 'is-failed': m.failed, 'is-streaming': m.streaming }"
+                >
+                  <MarkdownView :content="m.content" />
                 </div>
               </template>
 
@@ -139,8 +142,10 @@
 
               <div v-if="!m.loading" class="msg-foot">
                 <span v-if="m.failed" class="chip is-danger">失败</span>
+                <span v-if="m.truncated && !m.failed" class="chip is-warn">回答不完整</span>
                 <span v-if="m.duration" class="chip">{{ m.duration }} ms</span>
                 <span v-if="m.planStatus" class="chip">计划 {{ m.planStatus }}</span>
+                <span v-if="m.tokenUsage" class="chip">{{ m.tokenUsage }} tokens</span>
                 <button
                   v-if="m.traceId"
                   type="button"
@@ -163,7 +168,7 @@
             </svg>
           </div>
           <h2>开始一次 Agent 执行</h2>
-          <p>描述你的运维问题，Agent 会自动规划步骤、选择工具并生成报告。</p>
+          <p>描述你的运维问题，Agent 会自动规划步骤、调用工具并给出结论。</p>
           <div class="suggestions">
             <button
               v-for="s in suggestions"
@@ -221,10 +226,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createAgent, listAgents, runtimeExecute } from '@/api'
+import { createAgent, listAgents } from '@/api'
+import { streamRuntimeExecute } from '@/api/stream'
 import { useChatStore } from '@/stores/chat'
-import type { Agent, RuntimeResult } from '@/types'
-import ReportCard from '@/components/ReportCard.vue'
+import type { Agent } from '@/types'
+import MarkdownView from '@/components/MarkdownView.vue'
 
 const chat = useChatStore()
 
@@ -249,12 +255,20 @@ const agents = ref<Agent[]>([])
 const agentLoading = ref(false)
 const selectedAgentId = ref<number | null>(null)
 const draft = ref('')
-const sending = ref(false)
+/** 正在流式执行的会话 id 列表（按会话互斥，而不是全局互斥） */
+const runningConversations = ref<string[]>([])
 const syncing = ref(false)
 const online = ref(false)
 const sidebarOpen = ref(false)
 const bodyRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
+
+/** 每个会话一个中止句柄：删会话或卸载页面时终止流 */
+const controllers = new Map<string, AbortController>()
+
+const currentConvId = computed(() => chat.active?.id || '')
+/** 当前会话是否正在执行——切到别的会话时输入框应当可用 */
+const sending = computed(() => runningConversations.value.includes(currentConvId.value))
 
 const currentMessages = computed(() => chat.active?.messages || [])
 const currentTitle = computed(() => chat.active?.title || 'Mini Agent')
@@ -286,10 +300,6 @@ const resizeInput = async () => {
 
 watch(() => chat.activeId, scrollToBottom)
 watch(draft, resizeInput)
-
-/** 是否是结构化报告（后端 GenerateReportTool 以分隔线开头） */
-const isReport = (content: string) =>
-  /^\s*={5,}/.test(content) || content.includes('服务器指标分析报告')
 
 function formatTime(iso?: string): string {
   if (!iso) return ''
@@ -382,6 +392,8 @@ const removeConversation = async (id: string) => {
   } catch {
     return
   }
+  // 该会话可能正在流式执行，先终止，避免回调往已删除的会话里写
+  controllers.get(id)?.abort()
   chat.deleteConversation(id)
   scrollToBottom()
 }
@@ -394,7 +406,7 @@ const useSuggestion = (text: string) => {
 
 const send = async () => {
   const text = draft.value.trim()
-  if (!text || sending.value) return
+  if (!text) return
   const agentId = selectedAgentId.value
   if (!agentId) {
     ElMessage.warning(online.value ? '未选择 Agent' : '后端未连接，无法执行')
@@ -402,54 +414,136 @@ const send = async () => {
   }
 
   const conv = chat.ensureActive(agentId)
+  // 按会话互斥：同一会话不能并发执行，但切到别的会话不受影响
+  if (runningConversations.value.includes(conv.id)) return
   conv.agentId = agentId
 
+  // 关键：捕获会话 id。回答要跑十几秒，期间用户可能切走，
+  // 后续所有写入都必须按这个 id 定位，不能依赖 store 的 activeId。
+  const convId = conv.id
+
   chat.addMessage({ role: 'user', content: text })
-  chat.addMessage({ role: 'assistant', content: '', loading: true })
-  // 记录占位消息索引：执行期间若切换会话，updateLastMessage 会改错对象
-  const placeholderIndex = chat.active!.messages.length - 1
+  chat.addMessage({ role: 'assistant', content: '', loading: true, streaming: true })
+  const index = conv.messages.length - 1
 
   draft.value = ''
-  sending.value = true
+  runningConversations.value = [...runningConversations.value, convId]
   await resizeInput()
   scrollToBottom()
 
+  const controller = new AbortController()
+  controllers.set(convId, controller)
+
+  // 渲染节流：增量先攒着，每个动画帧刷一次，避免每来一个字就重渲染一次 markdown
+  let pending = ''
+  let scheduled = false
+  let sawAnswer = false
+
+  const flush = () => {
+    scheduled = false
+    if (!pending) return
+    const delta = pending
+    pending = ''
+    chat.appendMessageContent(convId, index, delta)
+    if (chat.activeId === convId) scrollToBottom()
+  }
+
+  const schedule = () => {
+    if (scheduled) return
+    scheduled = true
+    requestAnimationFrame(flush)
+  }
+
   try {
-    const res = await runtimeExecute({
-      agentId,
-      conversationId: conv.backendId,
-      userInput: text,
-      source: 'WEB',
-      userId
-    })
-    const result: RuntimeResult = res.data.data
-    const content =
-      typeof result.data === 'string' && result.data.trim() ? result.data : '执行完成，但没有返回报告内容。'
-    chat.patchMessage(placeholderIndex, {
-      content,
-      loading: false,
-      traceId: result.traceId,
-      duration: result.duration,
-      planStatus: result.plan?.status
-    })
-    online.value = true
+    await streamRuntimeExecute(
+      {
+        agentId,
+        conversationId: conv.backendId,
+        userInput: text,
+        source: 'WEB',
+        userId
+      },
+      {
+        onStep: (step) => {
+          if (step.status !== 'RUNNING' || step.index === undefined || step.total === undefined) return
+          const label = step.name || step.action || ''
+          chat.patchMessageIn(convId, index, {
+            stepText: `正在执行第 ${step.index + 1}/${step.total} 步${label ? '：' + label : ''}`
+          })
+        },
+        onAnswer: (delta) => {
+          if (!delta) return
+          if (!sawAnswer) {
+            // 第一个字到了就撤掉三点动画，开始逐字显示
+            sawAnswer = true
+            chat.patchMessageIn(convId, index, { loading: false })
+          }
+          pending += delta
+          schedule()
+        },
+        onDone: (payload) => {
+          flush()
+          const convNow = chat.conversations.find((c) => c.id === convId)
+          const streamed = convNow?.messages[index]?.content || ''
+          chat.patchMessageIn(convId, index, {
+            // done.data 是完整回答：漏收某个帧时用它兜底，避免少字
+            content: payload.data || streamed,
+            loading: false,
+            streaming: false,
+            failed: false,
+            truncated: Boolean(payload.truncated),
+            traceId: payload.traceId,
+            duration: payload.duration,
+            planStatus: payload.planStatus ?? undefined,
+            tokenUsage: payload.tokenUsage ?? null,
+            modelName: payload.modelName ?? null
+          })
+          online.value = true
+          chat.persist()
+        },
+        onError: (payload) => {
+          flush()
+          const convNow = chat.conversations.find((c) => c.id === convId)
+          const streamed = convNow?.messages[index]?.content || ''
+          chat.patchMessageIn(convId, index, {
+            // 已经出来的内容保留，只是标记不完整；一个字都没有才显示失败原因
+            content: streamed || `执行失败：${payload.message}`,
+            loading: false,
+            streaming: false,
+            failed: !streamed,
+            truncated: true,
+            traceId: payload.traceId
+          })
+          chat.persist()
+        }
+      },
+      controller.signal
+    )
   } catch (e) {
-    // 后端失败会以 code !== 0 + msg 返回，拦截器挂载 data 携带 RuntimeResult（含 plan/traceId）
+    flush()
+    if (e instanceof Error && e.name === 'AbortError') {
+      // 主动中止（删会话 / 离开页面）：保留已收到的内容，不报错
+      chat.patchMessageIn(convId, index, { loading: false, streaming: false, truncated: true })
+      return
+    }
     const detail = e instanceof Error ? e.message : ''
-    const failure = (e as Error & { data?: RuntimeResult }).data
-    const content =
-      detail && detail !== 'Network Error' ? `执行失败：${detail}` : '请求失败，请确认后端服务已启动。'
-    chat.patchMessage(placeholderIndex, {
-      content,
+    const convNow = chat.conversations.find((c) => c.id === convId)
+    const streamed = convNow?.messages[index]?.content || ''
+    chat.patchMessageIn(convId, index, {
+      content: streamed || `执行失败：${detail || '请求失败，请确认后端服务已启动。'}`,
       loading: false,
-      failed: true,
-      traceId: failure?.traceId,
-      planStatus: failure?.plan?.status
+      streaming: false,
+      failed: !streamed,
+      truncated: true
     })
-    if (detail === 'Network Error') online.value = false
+    if (!detail || detail.includes('Failed to fetch') || detail === 'Network Error') {
+      online.value = false
+    }
   } finally {
-    sending.value = false
-    scrollToBottom()
+    controllers.delete(convId)
+    runningConversations.value = runningConversations.value.filter((id) => id !== convId)
+    chat.persist()
+    if (chat.activeId === convId) scrollToBottom()
   }
 }
 
@@ -470,6 +564,9 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', resizeInput)
+  // 离开页面时终止所有在途的流；服务端仍会跑完并落库
+  controllers.forEach((controller) => controller.abort())
+  controllers.clear()
 })
 </script>
 
@@ -906,8 +1003,8 @@ onUnmounted(() => {
   align-items: flex-end;
 }
 
-/* 报告卡片需要稳定的宽度，否则键值行会被挤成窄条 */
-.msg-main.has-report {
+/* markdown 回答需要稳定宽度，否则表格会被挤成窄条 */
+.msg.assistant .msg-main {
   width: 100%;
   max-width: 680px;
 }
@@ -942,10 +1039,22 @@ onUnmounted(() => {
   color: #b91c1c;
 }
 
-.plain {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
+/* 流式光标：贴在最后一段文字末尾，告诉用户还在写而不是卡住了 */
+.bubble.assistant.is-streaming :deep(.markdown > *:last-child)::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--brand-1, #6366f1);
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
 }
 
 .msg-foot {
@@ -976,6 +1085,12 @@ onUnmounted(() => {
   color: #b91c1c;
   background: #fef2f2;
   border-color: #fecaca;
+}
+
+.chip.is-warn {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: #fde68a;
 }
 
 .chip.is-action {
