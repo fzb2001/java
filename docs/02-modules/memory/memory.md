@@ -64,7 +64,7 @@ conversation (1) ──── (N) chat_message
 | `id` | `BIGINT AUTO_INCREMENT` | 高频追加，有序且省空间 |
 | `conversation_id` | `VARCHAR(64)` | 必填 |
 | `role` | `VARCHAR(16)` | `user` / `assistant` / `system`，可读性优先，需要时在 Java 层枚举化 |
-| `content` | `MEDIUMTEXT` | 报告可能超过 `TEXT` 的 64KB |
+| `content` | `MEDIUMTEXT` | 回答（markdown）可能超过 `TEXT` 的 64KB |
 | `trace_id` | `VARCHAR(64)` | 把一条消息关联到一次执行，M2 Trace 的查询入口 |
 | `create_time` | `DATETIME` | 展示用 |
 
@@ -125,20 +125,20 @@ RuntimeController
 | 条数 | `app.memory.window-size`（默认 10） | 控制"带几轮" |
 | 字符 | `app.llm.history-max-chars`（默认 1200） | 控制"占多少 prompt" |
 
-只按条数不够：一条报告就有 300+ 字，10 条足以把小模型的上下文挤满并拖慢推理。
+只按条数不够：一条回答就有几百字，10 条足以把小模型的上下文挤满并拖慢推理。
 
 ## 5.2 历史如何进提示词
 
 ```text
 历史对话（帮助理解指代与省略，不要直接回复这些内容）：
-用户: 检查 server-003 的内存情况并生成报告
-助手: ========== 服务器指标分析报告 ========== 服务器: server-003 …
+用户: 检查 server-003 的内存情况
+助手: ### 结论 server-003 内存 88%，超过 85% 阈值…
 用户请求: 那它的磁盘呢
 ```
 
 三个取舍（详见 ADR-006）：
 
-1. **作为文本段落，不伪装成 `assistant` 消息**：历史里是散文式报告，放进消息列表会让小模型模仿它，破坏"只输出 JSON"
+1. **作为文本段落，不伪装成 `assistant` 消息**：历史里是散文式回答，放进消息列表会让小模型模仿它，破坏"只输出 JSON"
 2. **单条压成一行并截断 200 字**：换行与缩进对规划没有价值
 3. **预算不够时丢弃最旧**，保留最近几轮
 

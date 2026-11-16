@@ -130,6 +130,66 @@ class LlmLiveSmokeTest {
                 + " reason=" + selection.reason());
     }
 
+    /**
+     * 流式冒烟：验证端点确实按 SSE 逐片返回，而不是被我们兜底成一次性响应
+     */
+    @Test
+    void realProvider_canStream() {
+        String baseUrl = env("LLM_BASE_URL", "http://llm.diswdata.com:9220/zen/v1");
+        String model = env("LLM_MODEL", "deepseek-flash");
+
+        LlmProperties properties = new LlmProperties();
+        properties.setEnabled(true);
+        properties.setBaseUrl(baseUrl);
+        properties.setApiKey(System.getenv("LLM_API_KEY"));
+        properties.setModel(model);
+        properties.setMaxTokens(128);
+        properties.setStreamEnabled(true);
+        // Ollama 兼容端点不返回 usage，个别网关不认该字段，联调时关掉更稳
+        properties.setStreamIncludeUsage(false);
+
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(10000);
+        // 读空闲超时：流式下每收到一片就会重置
+        requestFactory.setReadTimeout(60000);
+        LlmClient client = new OpenAiCompatibleClient(
+                RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build(),
+                properties,
+                new ObjectMapper());
+
+        List<String> deltas = new java.util.ArrayList<>();
+        long start = System.currentTimeMillis();
+        long[] firstAt = {0L};
+
+        LlmResponse response = client.streamChat(LlmRequest.builder()
+                        .model(model)
+                        .messages(List.of(LlmMessage.user("用一句话说明什么是 CPU 使用率")))
+                        .temperature(0.2D)
+                        .maxTokens(128)
+                        .build(),
+                new LlmStreamHandler() {
+                    @Override
+                    public void onContent(String delta) {
+                        if (firstAt[0] == 0L) {
+                            firstAt[0] = System.currentTimeMillis() - start;
+                        }
+                        deltas.add(delta);
+                    }
+                });
+
+        assertNotNull(response.getContent());
+        assertFalse(response.getContent().isBlank());
+        assertTrue(deltas.size() > 0, "流式调用应至少收到一片增量");
+        assertEquals(String.join("", deltas), response.getContent(), "聚合结果应等于增量拼接");
+
+        System.out.println("LIVE_STREAM model=" + response.getModel()
+                + " chunks=" + deltas.size()
+                + " len=" + response.getContent().length()
+                + " firstChunkAt=" + firstAt[0] + "ms"
+                + " total=" + (System.currentTimeMillis() - start) + "ms"
+                + " finishReason=" + response.getFinishReason());
+    }
+
     private String env(String key, String defaultValue) {
         String value = System.getenv(key);
         return value == null || value.isBlank() ? defaultValue : value;

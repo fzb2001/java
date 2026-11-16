@@ -77,8 +77,9 @@ prompt 里写明：用户要「报告 / 巡检 / 体检」时从分隔线开始�
 1. **每轮多一次模型调用**：本地 1.5B 约 +3~7s；`app.llm.answer-enabled=false` 可关闭，
    关闭后行为与改造前完全一致（`data` = 最后一步工具输出）。
 2. **作答失败降级为工具原文**：超时、异常、空输出都保留原始工具结果，保证演示永远有结果。
-3. **`tokenUsage` / `modelName` 仍未写入 `RuntimeResult`**：一次执行有规划、选工具、作答多次调用，
-   单独填「最后一次」会误导，留给 Trace 按调用维度记录。
+3. ~~**`tokenUsage` / `modelName` 仍未写入 `RuntimeResult`**~~：已在 ADR-008 解决。
+   一次执行有规划、选工具、作答多次调用，最终由 `LlmCallStats` 累加后由 `DefaultAgentRuntime` 统一回填，
+   端点不返回 usage 时保持 `null`（Ollama 兼容端点即如此），不伪造 0。
 4. **`serverId` 是启发式提取**：只认 `server-xxx` 形式。以后做结构化会话状态（槽位/实体）时替换掉。
 5. **追问仍会完整跑一遍工具**（查询→分析→报告）：多花 1~2 秒，换来数据是当下的；
    等 Reflection/Memory 更成熟后，可以让规划器在「纯追问」时只跑必要步骤。
