@@ -10,11 +10,19 @@ import java.util.Map;
 /**
  * 查询服务器全量指标 Tool（深度版）
  * <p>
- * 能力单元同样是 QUERY_METRIC，与 {@link QueryMetricTool}（基础版）构成同一 action 下的两个实现，
- * 这是 LLM Tool 选择器的真实决策空间。
+ * 能力单元：QUERY_METRIC_DEEP（属于 "metric-analysis" 能力域）
  * <p>
- * 与基础版的差异仅在输出覆盖范围：额外返回系统负载、网络流量、进程数与近期采样，
- * 输入契约保持一致（serverId 可选），因此 Planner 无需感知最终选择了哪个 Tool。
+ * 与基础版 {@link QueryMetricTool} 的差异仅在输出覆盖范围：额外返回系统负载、网络流量、
+ * 进程数与近期采样。
+ * <p>
+ * <b>为什么它是独立 action 而不是 QUERY_METRIC 的第二个实现</b>：
+ * 曾经两者共用 QUERY_METRIC，{@code ToolActionCatalog} 会把它们折叠成一条 descriptor，
+ * 且只保留基础版的描述——深度版的名字与适用场景对规划模型<b>完全不可见</b>，
+ * 于是「要不要查负载/网络」这个本该由规划解决的问题，被降级成工具选择器拿一句话去猜。
+ * 拆成独立 action 后，规划模型能直接看到两档差异并自行选择；执行侧因为候选唯一，
+ * 选择器走 single 短路，反而少一次模型调用（ADR-010）。
+ * <p>
+ * 输入契约与基础版保持一致（serverId 可选）。
  * <p>
  * 符合 AP-015: Tool 负责提供具体能力
  * 符合 AP-033: Action 与 Tool 分离
@@ -24,7 +32,7 @@ public class QueryMetricDeepTool implements Tool {
 
     @Override
     public String getAction() {
-        return "QUERY_METRIC";
+        return "QUERY_METRIC_DEEP";
     }
 
     @Override
@@ -47,7 +55,9 @@ public class QueryMetricDeepTool implements Tool {
                 .toolId("query-metric-deep")
                 .name("查询服务器全量指标")
                 .type("METRIC_QUERY")
-                .description("查询 CPU、内存、磁盘、系统负载、网络流量、进程数与近期采样，适合全面体检")
+                .description("查询 CPU、内存、磁盘、系统负载、网络流量、进程数与近期采样")
+                .whenToUse("提到负载 / 网络 / 流量 / 进程数 / 全面体检 / 看全部指标，或要排查到底哪里慢")
+                .whenNotToUse("只问 CPU、内存、磁盘，且没有要求看全部指标")
                 .inputSchema(Map.of(
                         "serverId", "String，服务器ID（可选，默认 " + MetricFixtures.DEFAULT_SERVER_ID + "）"))
                 .outputSchema(outputSchema)

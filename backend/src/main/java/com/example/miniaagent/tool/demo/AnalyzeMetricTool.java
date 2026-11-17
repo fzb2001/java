@@ -52,8 +52,10 @@ public class AnalyzeMetricTool implements Tool {
                 .name("分析服务器指标")
                 .type("METRIC_ANALYZE")
                 .description("根据服务器指标判断是否异常并生成原因列表")
+                .whenToUse("用户要「有没有问题 / 什么原因 / 严不严重」，且本次已经有查询步骤")
+                .whenNotToUse("只要数字；或本次没有查询步骤（没有数据可分析）")
                 .inputSchema(Map.of(
-                        "metrics", "Object，服务器指标（QUERY_METRIC 的输出）"))
+                        "metrics", "Object，服务器指标（QUERY_METRIC 或 QUERY_METRIC_DEEP 的输出）"))
                 .outputSchema(Map.of(
                         "level", "String，健康级别 NORMAL/WARNING/CRITICAL",
                         "issues", "List<String>，异常原因列表",

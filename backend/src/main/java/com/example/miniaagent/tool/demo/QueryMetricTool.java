@@ -39,7 +39,9 @@ public class QueryMetricTool implements Tool {
                 .toolId("query-metric")
                 .name("查询服务器指标")
                 .type("METRIC_QUERY")
-                .description("查询 CPU、内存、磁盘等常用指标，成本低、响应快，适合日常巡检")
+                .description("查询 CPU、内存、磁盘等常用指标，成本低、响应快")
+                .whenToUse("只关心 CPU / 内存 / 磁盘的使用率，或做日常巡检；不需要负载、网络、进程")
+                .whenNotToUse("提到负载、网络流量、进程数、近期采样，或要求全面体检 / 看全部指标")
                 .inputSchema(Map.of(
                         "serverId", "String，服务器ID（可选，默认 " + DEFAULT_SERVER_ID + "）"))
                 .outputSchema(Map.of(

@@ -20,12 +20,13 @@ import org.springframework.context.annotation.Configuration;
  * <p>
  * 本配置注册"服务器指标分析"（metric-analysis）能力域，其下包含四个 Tool：
  * - QueryMetricTool（QUERY_METRIC）：基础版，CPU / 内存 / 磁盘
- * - QueryMetricDeepTool（QUERY_METRIC）：深度版，额外含负载 / 网络 / 进程数 / 采样
+ * - QueryMetricDeepTool（QUERY_METRIC_DEEP）：深度版，额外含负载 / 网络 / 进程数 / 采样
  * - AnalyzeMetricTool（ANALYZE_METRIC）：分析异常原因
  * - GenerateReportTool（GENERATE_REPORT）：生成报告
  * <p>
- * 同一 action 下注册两个实现，构成 LLM Tool 选择器的真实决策空间；
- * 注册顺序决定规则回退的默认选择（基础版在前）。
+ * <b>为什么两个查询版本是不同 action</b>：曾经它们共用 QUERY_METRIC，目录会把两者折叠成
+ * 一条描述，深度版的名字与适用场景对规划模型不可见（ADR-010）。拆开后规划模型能直接
+ * 看到两档差异；执行侧候选唯一，选择器 short-circuit，反而少一次模型调用。
  */
 @Slf4j
 @Configuration

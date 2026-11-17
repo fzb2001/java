@@ -13,7 +13,6 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -75,25 +74,37 @@ class ToolActionCatalogTest {
     }
 
     /**
-     * 未声明 whenToUse 时不渲染空占位；填了之后由 LlmPlanner 渲染成「何时用」一行
+     * 每个 action 都要自述适用边界，否则模型只能靠描述里的名词猜
      */
     @Test
-    void descriptionFields_areBlankWhenToolDidNotDeclareThem() {
+    void descriptionFields_carryUsageBoundary() {
         ActionDescriptor query = indexByAction().get("QUERY_METRIC");
 
-        assertNull(query.whenToUse(), "Tool 未声明时不应编造");
-        assertNull(query.whenNotToUse());
+        assertNotNull(query.whenToUse(), "缺少「何时用」会让模型退回关键词匹配");
+        assertNotNull(query.whenNotToUse(), "缺少「何时不用」时同类能力无法区分");
         assertTrue(query.hasInputContract());
     }
 
     /**
-     * 阶段 1 契约：两个 query 实现仍折叠为一条 QUERY_METRIC。
-     * 拆成独立 action 后本断言改为 4，见阶段 2。
+     * 本次改造的验收线：深度版必须是独立、可见、且描述不串味的 action。
+     * <p>
+     * 折叠时期 {@code QUERY_METRIC} 的描述只保留基础版那句，
+     * 而产出取并集又让基础版「宣称」能返回 load1/networkIn——两个方向都是假信息。
      */
     @Test
-    void sameActionFoldsIntoSingleDescriptor() {
-        List<ActionDescriptor> actions = catalog.listActions();
+    void deepQuery_isIndependentAndDoesNotLeakIntoBasic() {
+        Map<String, ActionDescriptor> byAction = indexByAction();
 
-        assertEquals(3, actions.size(), "4 个 Tool / 3 个 action");
+        assertEquals(4, byAction.size(), "两个查询版本必须是独立 action");
+
+        ActionDescriptor basic = byAction.get("QUERY_METRIC");
+        ActionDescriptor deep = byAction.get("QUERY_METRIC_DEEP");
+
+        assertNotNull(deep, "深度版必须出现在 action 清单里，否则模型不知道能查负载/网络");
+        assertTrue(deep.description().contains("网络"), "深度版描述要写明覆盖范围");
+        assertFalse(basic.description().contains("网络"), "基础版描述不得宣称能查网络");
+        assertTrue(deep.provides().contains("load1"));
+        assertFalse(basic.provides().contains("load1"), "基础版不能宣称返回深度版独有字段");
+        assertFalse(basic.provides().contains("networkIn"));
     }
 }

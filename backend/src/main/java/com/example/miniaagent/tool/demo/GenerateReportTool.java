@@ -38,8 +38,10 @@ public class GenerateReportTool implements Tool {
                 .name("生成分析报告")
                 .type("REPORT_GENERATE")
                 .description("根据服务器指标与分析结论生成文本报告")
+                .whenToUse("用户明确要「报告 / 书面材料 / 完整结论 / 出一份」")
+                .whenNotToUse("只是随口问一句；生成报告不能替代分析，没做分析时不应直接出报告")
                 .inputSchema(Map.of(
-                        "metrics", "Object，服务器指标（QUERY_METRIC 的输出）",
+                        "metrics", "Object，服务器指标（QUERY_METRIC 或 QUERY_METRIC_DEEP 的输出）",
                         "analysis", "Object，分析结果（ANALYZE_METRIC 的输出）"))
                 .outputSchema(Map.of(
                         "report", "String，多行文本报告"))

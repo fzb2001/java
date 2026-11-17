@@ -108,22 +108,22 @@ class LlmLiveSmokeTest {
                 + " inputMapping=" + step.getInputMapping()
                 + " outputKey=" + step.getOutputKey()));
 
-        // 真实模型选工具：显式要求"全面/网络/负载"，应命中深度版
+        // 真实模型选工具：用测试专用 action 造两个候选，避免暗示产品里还有两个 QUERY_METRIC 实现
         LlmToolSelector toolSelector = new LlmToolSelector(
                 client, properties, new ToolSelectionParser(new ObjectMapper()), new RuleToolSelector());
         List<ToolMetadata> candidates = List.of(
-                ToolMetadata.builder().toolId("query-metric")
+                ToolMetadata.builder().toolId("source-basic")
                         .name("基础指标").description("CPU/内存/磁盘，成本低，适合日常巡检")
                         .permission("DEVICE_READ").build(),
-                ToolMetadata.builder().toolId("query-metric-deep")
+                ToolMetadata.builder().toolId("source-full")
                         .name("全量指标").description("CPU/内存/磁盘/负载/网络/进程/采样，适合全面体检")
                         .permission("DEVICE_READ").build());
 
         context.setUserInput("全面检查 server-001，重点看网络和负载");
-        ToolSelection selection = toolSelector.selectTool("QUERY_METRIC", "metric-analysis", candidates, context);
+        ToolSelection selection = toolSelector.selectTool("METRIC_SOURCE", "metric-analysis", candidates, context);
         assertNotNull(selection);
         assertEquals("llm", selection.source(), "真实模型应完成选择，而不是回退");
-        assertTrue(List.of("query-metric", "query-metric-deep").contains(selection.toolId()));
+        assertTrue(List.of("source-basic", "source-full").contains(selection.toolId()));
 
         System.out.println("LIVE_TOOL tool=" + selection.toolId()
                 + " source=" + selection.source()
