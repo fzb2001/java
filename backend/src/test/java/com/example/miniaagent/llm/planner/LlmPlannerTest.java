@@ -88,32 +88,11 @@ class LlmPlannerTest {
         assertEquals("直接回答", plan.getName());
     }
 
-    @Test
-    void generatePlan_promptContainsNoToolRules() {
-        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
-
-        planner.generatePlan(agent(), context());
-
-        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
-        assertTrue(systemPrompt.contains("不需要工具 → steps 必须是空数组 []"), "必须告诉模型可以不调工具");
-        assertTrue(systemPrompt.contains("拿不准时生成步骤"), "必须保留安全默认，避免把一切都判成空计划");
-        assertTrue(systemPrompt.contains("承接上文继续查"), "追问属于需要工具的场景");
-        assertTrue(systemPrompt.indexOf("第一步：判断") < systemPrompt.indexOf("可用 action 及参数契约"),
-                "判断要写在 JSON 模板与 action 契约之前，否则模型会先想着填步骤");
-    }
-
-    @Test
-    void generatePlan_promptContainsEmptyPlanExample() {
-        FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
-
-        planner.generatePlan(agent(), context());
-
-        String systemPrompt = client.lastRequest.getMessages().get(0).getContent();
-        assertTrue(systemPrompt.contains("\"steps\":[]"), "缺少可照抄的空计划示例，小模型很难输出正确形态");
-        assertTrue(systemPrompt.contains("直接回答"), "示例里要有 name 提示");
-    }
+    /**
+     * 提示词形状的断言已迁到 {@link PromptContractTest}：
+     * 那里用真实注册配置构造 catalog，按段落结构断言，不受措辞微调影响。
+     * 此处只保留「规划器本身的行为」——调用次数、回退、温度、token 记账。
+     */
 
     @Test
     void generatePlan_usesDeterministicTemperature() {

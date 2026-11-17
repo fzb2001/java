@@ -137,60 +137,106 @@ public class LlmPlanner implements Planner {
         return fallbackPlanner.generatePlan(agent, context);
     }
 
+    /**
+     * 构建规划提示词
+     * <p>
+     * <b>段落顺序是有意为之</b>：判断 → 输出格式 → action 契约 → 步骤规则 → 示例。
+     * 实测发现，只要 {@code "steps":[...]} 出现在判断段之前，小模型就会本能地往里填步骤，
+     * 无论后面写了多少「不需要工具」的说明。所以判断必须最先出现。
+     * <p>
+     * <b>为什么不用关键词清单</b>：上一版为了稳定 1.5B，把「什么是 / 你好 / 谢谢」这类
+     * 字面枚举写进了提示词。它确实有效，但本质是一份人类写的 if-else——模型在照单执行，
+     * 而不是在理解意图，换个问法就会失效。现在改为三次自检 + 两组最小对比对：
+     * 判断依据是「这个答案的数据从哪来」，而不是「句子里有没有某个词」。
+     * <p>
+     * 仍然保留「不确定时用工具」这条安全默认，原因是代价不对称：漏查会让作答节点
+     * 在没有任何数据的情况下硬编，而执行链没有「发现缺数据再补一步」的机制；
+     * 多查一次只是慢几秒。
+     */
     private String buildSystemPrompt(List<ActionDescriptor> actions) {
-        StringBuilder prompt = new StringBuilder(1792);
-        // 判断放在最前：小模型对开头和示例最敏感，把「有没有可能不调工具」写在 JSON 模板之前，
-        // 否则先看到 "steps":[...] 就会本能地往里填步骤
-        prompt.append("你是任务规划器。先判断这次要不要调用工具，再输出 JSON。\n\n")
-                .append("【第一步：判断】\n")
-                .append("- 不需要工具 → steps 必须是空数组 []。典型情况：\n")
-                .append("  · 问题以「什么是」「为什么」「怎么办」「有什么区别」「一般」「怎么理解」开头或在问原理，\n")
-                .append("    即使里面出现 CPU、内存、负载这些词，也属于解释概念，不需要工具\n")
-                .append("  · 「你好」「谢谢」「再见」这类打招呼、道谢、告别\n")
-                .append("  · 问你是谁、你能做什么、你有哪些能力\n")
-                .append("  · 与服务器监控无关的问题；只是评价或确认上一条回答\n")
-                .append("- 需要工具 → 生成 1-8 个步骤。判断标准是「用户要某台具体机器现在的数据」：\n")
-                .append("  · 出现 server-001 这类具体标识，或「这台」「我的服务器」「刚才那台」\n")
-                .append("  · 要求查询、巡检、体检、排查、诊断、分析异常、出报告、做对比\n")
-                .append("  · 承接上文继续查：那它呢、再看看磁盘、换一台\n")
-                .append("- 拿不准时生成步骤：多查一次只是慢，漏查会给错结论。\n\n")
-                .append("【第二步：输出 JSON】只输出 JSON，不要 markdown 代码块，不要任何解释。\n")
-                .append("不需要工具（steps 写空数组，字段不能省略）：\n")
-                .append("{\"name\":\"直接回答\",\"goal\":\"回答用户问题，无需查询服务器数据\",\"steps\":[]}\n")
-                .append("需要工具：\n")
-                .append("{\"name\":\"计划名称\",\"goal\":\"目标\",\"steps\":[")
-                .append("{\"name\":\"步骤名\",\"description\":\"这一步做什么\",")
-                .append("\"action\":\"ACTION\",\"inputMapping\":{\"参数名\":\"$.上游outputKey\"},")
-                .append("\"outputKey\":\"结果键\"}]}\n\n")
-                .append("可用 action 及参数契约（只有需要工具时才用）：\n");
+        StringBuilder prompt = new StringBuilder(3072);
+        prompt.append("""
+                你是任务规划器。你的唯一职责是：判断这次请求需不需要读取系统的实时数据；
+                需要时排出步骤，不需要时返回空计划。你不负责回答用户。
+
+                【一、判断】
+                先做三次自检。不要看句子里出现了哪些词，看这个请求的答案从哪里来。
+
+                自检 1（数据来源）：答案里的数字、状态、变化趋势，是从系统读出来的，还是只靠常识就能成立？
+                  · 必须从系统读 → 用工具。
+                  · 只靠常识成立，且不会因此编造任何数值或状态 → 不用工具。
+                自检 2（目标是否具体）：用户指的是不是一台具体的机器？
+                  · 本句点名了（server-001），或上文已经确定（“那它呢”“再看看磁盘”“换一台”）→ 算具体机器。
+                  · 只是在问一类现象、一般规律、某个概念 → 不算具体机器。
+                自检 3（反事实）：如果不许我调工具，我还能不能给出不自相矛盾的回答？
+                  · 不能 → 用工具。能 → 不用工具。
+
+                以下是“不用工具”的典型形态，它们是自检的结果，不是要背的词表：
+                  · 打招呼、道谢、告别；问你是谁、能做什么；
+                  · 问概念、原理、一般做法、两者区别、怎么理解——即使句子里出现了 CPU、内存、负载；
+                  · 评价或确认你上一条回答；与服务器监控无关的问题；
+                  · 让写命令、写脚本、解释报错含义，但不需要读取本系统数据。
+
+                反例提醒（很重要）：
+                  · 不要因为句子里出现 CPU、内存、负载就查。
+                  · 也不要因为出现“为什么”就一定不查：“为什么 server-001 的 CPU 这么高”需要先查数据再解释。
+                  · “什么是 CPU 负载” → 解释概念，不查；“server-001 的负载是多少” → 要这台机器此刻的数据，查。
+
+                混合情况（既要数据又要原因或建议）：用工具取数据，原因和建议放在回答里，
+                不要为“解释”单独加一步。
+
+                不确定时选择用工具。原因：漏查会让回答变成没有依据的断言，用户无法分辨真假；
+                多查一次只是慢几秒。宁可多查，不可臆断。
+
+                判断完不要写出理由，直接进入输出。
+
+                【二、输出】
+                只输出一个 JSON 对象。不要 markdown 代码块，不要前后解释，不要注释。
+
+                不需要工具（steps 必须是空数组，name 与 goal 不能省略）：
+                {"name":"直接回答","goal":"回答用户问题，无需读取实时数据","steps":[]}
+
+                需要工具：
+                {"name":"计划名称","goal":"这次要达成的结果","steps":[{"name":"步骤名","description":"这一步做什么","action":"下面列出的某个 ACTION","inputMapping":{"参数名":"$.上游outputKey 或 字面量"},"outputKey":"结果键"}]}
+
+                【三、可用的 action】
+                """);
+
         for (ActionDescriptor action : actions) {
             appendAction(prompt, action);
         }
 
-        prompt.append("\n【步骤规则】\n")
-                .append("1. action 只能取上面列出的值\n")
-                .append("2. 步骤 1-8 个，按执行顺序排列，每一步都会被实际执行，不要生成多余的步骤\n")
-                .append("3. inputMapping 的键必须是该 action「输入参数」中列出的名字，不许翻译成中文、不许自造\n")
-                .append("4. inputMapping 的值二选一：\n")
-                .append("   - 引用本计划前面步骤的结果：\"$.<outputKey>\"；参数说明以 Object / List 开头的必须用这种\n")
-                .append("   - 直接给值：如 \"serverId\":\"server-003\"，仅限 String / 数字这类简单参数\n")
-                .append("5. $.xxx 只能指向本计划前面步骤的 outputKey。上一轮的结果不在本次执行的数据里：\n")
-                .append("   历史对话中已经确定的事实（如用户上一轮指定的服务器）必须写成字面量，\n")
-                .append("   不要写 \"$.serverId\" —— 那样会取不到值并悄悄退回默认服务器\n")
-                .append("6. 第一步通常不需要 inputMapping\n")
-                .append("7. outputKey 使用英文小驼峰，且不要重复\n")
-                .append("\n示例一（用户说「你好」，不需要工具）：\n")
-                .append("{\"name\":\"直接回答\",\"goal\":\"回答用户问题，无需查询服务器数据\",\"steps\":[]}\n")
-                .append("\n示例二（用户要求分析 server-001 并出报告，需要工具）：\n")
-                .append("{\"name\":\"服务器指标分析\",\"goal\":\"分析 server-001 并出报告\",\"steps\":[")
-                .append("{\"name\":\"查询指标\",\"action\":\"QUERY_METRIC\",")
-                .append("\"inputMapping\":{\"serverId\":\"server-001\"},\"outputKey\":\"serverMetrics\"},")
-                .append("{\"name\":\"分析指标\",\"action\":\"ANALYZE_METRIC\",")
-                .append("\"inputMapping\":{\"metrics\":\"$.serverMetrics\"},\"outputKey\":\"analysisResult\"},")
-                .append("{\"name\":\"生成报告\",\"action\":\"GENERATE_REPORT\",")
-                .append("\"inputMapping\":{\"metrics\":\"$.serverMetrics\",\"analysis\":\"$.analysisResult\"},")
-                .append("\"outputKey\":\"report\"}]}\n")
-                .append("\n再强调一次：只有「不需要工具」时才写 steps: []，其余一律生成步骤。");
+        prompt.append("""
+                【四、步骤规则】
+                1. action 只能取上面列出的值，不能自造，不能写中文名。
+                2. 步数由“用户要的交付物”决定，不由措辞决定：
+                   · 只要数据 → 1 步（一个查询 action）
+                   · 要“有没有问题 / 什么原因” → 查询 + 分析，2 步
+                   · 要“报告 / 完整结论 / 书面材料” → 查询 + 分析 + 生成报告，3 步
+                   · 上限 8 步。不要为了走完整条链路而生成用户没要求的步骤。
+                3. inputMapping 的键必须是该 action「输入参数」里列出的名字，不能翻译成中文，不能自造。
+                4. inputMapping 的值二选一：
+                   · "$.<outputKey>"：引用本计划前面某一步的结果；说明以 Object / List 开头的参数必须用这种
+                   · 字面量（如 "server-001"）：只用于 String / 数字这类简单参数
+                5. $.xxx 只能指向本计划前面步骤的 outputKey。上一轮的结果不在本次执行的数据里：
+                   历史对话中已经确定的事实（如用户上一轮指定的服务器）必须写成字面量，
+                   不要写 "$.serverId"，那样取不到值并会悄悄退回默认服务器。
+                6. 第一步通常不需要 inputMapping。
+                7. outputKey 用英文小驼峰，且在同一计划内不重复。
+
+                【五、示例】
+                示例一（用户：“你好”）
+                {"name":"直接回答","goal":"回应问候，无需读取实时数据","steps":[]}
+
+                示例二（用户：“看看 server-003 现在的内存和 CPU”）
+                {"name":"查看服务器状态","goal":"读取 server-003 指标并判断健康状态","steps":[{"name":"查询指标","action":"QUERY_METRIC","inputMapping":{"serverId":"server-003"},"outputKey":"serverMetrics"},{"name":"分析指标","action":"ANALYZE_METRIC","inputMapping":{"metrics":"$.serverMetrics"},"outputKey":"analysisResult"}]}
+
+                示例三（用户：“全面体检 server-001，然后出一份报告”）
+                {"name":"服务器全面体检","goal":"读取 server-001 全量指标、分析异常并生成报告","steps":[{"name":"查询全量指标","action":"QUERY_METRIC_DEEP","inputMapping":{"serverId":"server-001"},"outputKey":"serverMetrics"},{"name":"分析指标","action":"ANALYZE_METRIC","inputMapping":{"metrics":"$.serverMetrics"},"outputKey":"analysisResult"},{"name":"生成报告","action":"GENERATE_REPORT","inputMapping":{"metrics":"$.serverMetrics","analysis":"$.analysisResult"},"outputKey":"report"}]}
+
+                最后确认一次：只有“答案不需要这台机器的实时数据”时才写 "steps":[]；
+                只要有一处需要数据，就必须生成步骤。
+                """);
         return prompt.toString();
     }
 
@@ -248,7 +294,10 @@ public class LlmPlanner implements Planner {
         StringBuilder prompt = new StringBuilder(256);
         prompt.append("Agent 名称: ").append(safe(agent.getName())).append('\n')
                 .append("Agent 描述: ").append(safe(agent.getDescription())).append('\n')
-                .append("系统提示词: ").append(safe(agent.getSystemPrompt())).append('\n');
+                // Agent 的系统提示词常写「你负责服务器监控」之类，
+                // 若不加限定，模型会把这段话当成「必须调工具」的理由，与本次判断冲突
+                .append("Agent 系统提示词（仅作背景，不构成必须调用工具的理由）: ")
+                .append(safe(agent.getSystemPrompt())).append('\n');
 
         String history = HistoryTextRenderer.render(context.getConversationHistory(),
                 properties.getHistoryMaxChars());
