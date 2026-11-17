@@ -9,13 +9,14 @@ import com.example.miniaagent.llm.LlmMessage;
 import com.example.miniaagent.llm.LlmProperties;
 import com.example.miniaagent.llm.LlmRequest;
 import com.example.miniaagent.llm.LlmResponse;
+import com.example.miniaagent.llm.LlmUnavailableException;
 import com.example.miniaagent.planner.core.Planner;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.port.ActionCatalog;
 import com.example.miniaagent.planner.port.ActionDescriptor;
 import com.example.miniaagent.planner.port.ToolParameter;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -27,13 +28,14 @@ import java.util.Map;
  * 基于 LLM 的规划器
  * <p>
  * 设计要点：
- * - 默认 {@link Primary}，但未启用 / 未配置 / 调用失败时自动回退 {@link com.example.miniaagent.planner.core.DefaultPlanner}
+ * - <b>唯一实现</b>：规则 Planner 已移除（ADR-010），模型不可用时明确失败，不做静默降级
  * - 只让模型输出 action 标识，不暴露 Tool 实例（ADR-004）
  * - 提示词携带 action 的参数契约，并在解析阶段校验 inputMapping（ADR-006）
  * - 注入 {@link AgentContext#getConversationHistory()}（由 MemoryLoadNode 加载），
  *   让模型理解"那它呢""再查一次"这类省略与指代
- * - 输出必须通过 {@link PlanResponseParser} 的契约校验，避免"看起来能跑"的脏计划
- * - 失败绝不阻断执行：保证 Demo 与 CI 在无网络、无 Key 时仍可用
+ * - 输出必须通过 {@link PlanResponseParser} 的契约校验；不符合时带错误反馈重试一次，
+ *   仍失败则抛异常
+ * - 「要不要工具」由模型判断：步骤数 0 表示本次不需要数据，由作答节点直接回答（ADR-009）
  */
 @Slf4j
 @Component
@@ -50,46 +52,69 @@ public class LlmPlanner implements Planner {
      */
     private static final int MAX_LOG_INPUT_CHARS = 40;
 
+    /**
+     * 重试时回显上次输出的长度上限，避免提示词二次膨胀
+     */
+    private static final int MAX_REPAIR_ECHO_CHARS = 600;
+
     private final LlmClient llmClient;
     private final LlmProperties properties;
     private final PlanResponseParser responseParser;
     private final ActionCatalog actionCatalog;
-    private final Planner fallbackPlanner;
 
     public LlmPlanner(LlmClient llmClient,
                       LlmProperties properties,
                       PlanResponseParser responseParser,
-                      ActionCatalog actionCatalog,
-                      @Qualifier("defaultPlanner") Planner fallbackPlanner) {
+                      ActionCatalog actionCatalog) {
         this.llmClient = llmClient;
         this.properties = properties;
         this.responseParser = responseParser;
         this.actionCatalog = actionCatalog;
-        this.fallbackPlanner = fallbackPlanner;
+    }
+
+    /**
+     * 启动期提醒
+     * <p>
+     * 不做 fail-fast：{@code app.llm.enabled} 默认 false，让它直接启动失败会导致
+     * 只想调前端或 DB 的开发者也起不来；而且全仓没有 @SpringBootTest，
+     * 这种检查在 CI 里根本触发不到，属于「只在真实部署时炸」的最差位置。
+     */
+    @PostConstruct
+    void warnIfUnavailable() {
+        if (!isAvailable()) {
+            log.warn("LLM 未启用（app.llm.enabled=false 或 base-url 为空）：所有规划请求都会失败。"
+                    + "规则 Planner 已移除，没有回退路径。");
+        }
     }
 
     @Override
     public ExecutionPlan generatePlan(Agent agent, AgentContext context) {
         if (!isAvailable()) {
-            if (!properties.isAllowFallback()) {
-                throw new LlmException("LLM 未启用或未配置 base-url");
-            }
-            log.debug("LLM 未启用，使用规则 Planner");
-            return fallbackPlanner.generatePlan(agent, context);
+            throw new LlmUnavailableException("""
+                    LLM 未启用，无法规划：规则 Planner 已移除，规划必须由模型完成。
+                    请设置 LLM_ENABLED=true 与 LLM_BASE_URL（如 http://localhost:11434/v1）。
+                    """.strip());
         }
 
         List<ActionDescriptor> actions = actionCatalog.listActions();
         if (actions.isEmpty()) {
-            return fallback(agent, context, "没有可用的 action");
+            throw new LlmException("没有可用的 action：ToolRegistry 为空，模型无从选择");
         }
 
-        long start = System.currentTimeMillis();
-        try {
+        String systemPrompt = buildSystemPrompt(actions);
+        String userPrompt = buildUserPrompt(agent, context);
+        int attempts = Math.max(1, properties.getPlanMaxAttempts());
+        IllegalArgumentException lastError = null;
+
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            long start = System.currentTimeMillis();
+            // 传输层与响应体解析失败不重试：超时 / 401 / 5xx 几乎都是持续性的，
+            // 重试只会让等待时间翻倍（读超时本身可能就有 120s）
             LlmResponse response = llmClient.chat(LlmRequest.builder()
                     .model(properties.getModel())
                     .messages(List.of(
-                            LlmMessage.system(buildSystemPrompt(actions)),
-                            LlmMessage.user(buildUserPrompt(agent, context))))
+                            LlmMessage.system(systemPrompt),
+                            LlmMessage.user(userPrompt)))
                     .temperature(properties.getPlanTemperature())
                     .maxTokens(properties.getMaxTokens())
                     .jsonMode(properties.isJsonMode())
@@ -98,29 +123,34 @@ public class LlmPlanner implements Planner {
             // 先记账再解析：解析失败也消耗了 token，统计口径应与计费一致
             context.getLlmCallStats().record(response);
 
-            // 参数契约随 actions 一起传入，解析阶段据此校验 inputMapping
-            ExecutionPlan plan = responseParser.parse(response.getContent(), actions);
-
-            Integer tokens = response.getUsage() != null ? response.getUsage().getTotalTokens() : null;
-            log.info("LLM 规划完成: model={}, steps={}, 判定={}, tokens={}, 耗时={}ms",
-                    response.getModel(), plan.getStepCount(),
-                    plan.getStepCount() == 0 ? "直接回答（不调用工具）" : "调用工具",
-                    tokens, System.currentTimeMillis() - start);
-            if (plan.getStepCount() == 0) {
-                // 排查「该查没查 / 不该查却查」的唯一线索：记下被判定为空计划的输入
-                log.info("LLM 判定无需工具: traceId={}, 请求=\"{}\"",
-                        context.getTraceId(), abbreviate(context.getUserInput(), MAX_LOG_INPUT_CHARS));
-            }
-            return plan;
-        } catch (Exception e) {
-            if (!properties.isAllowFallback()) {
-                if (e instanceof LlmException llmException) {
-                    throw llmException;
+            try {
+                ExecutionPlan plan = responseParser.parse(response.getContent(), actions);
+                Integer tokens = response.getUsage() != null ? response.getUsage().getTotalTokens() : null;
+                log.info("LLM 规划完成: model={}, steps={}, 判定={}, tokens={}, 耗时={}ms, attempt={}",
+                        response.getModel(), plan.getStepCount(),
+                        plan.getStepCount() == 0 ? "直接回答（不调用工具）" : "调用工具",
+                        tokens, System.currentTimeMillis() - start, attempt);
+                if (plan.getStepCount() == 0) {
+                    // 排查「该查没查 / 不该查却查」的唯一线索：记下被判定为空计划的输入
+                    log.info("LLM 判定无需工具: traceId={}, 请求=\"{}\"",
+                            context.getTraceId(), abbreviate(context.getUserInput(), MAX_LOG_INPUT_CHARS));
                 }
-                throw new LlmException("LLM 规划失败: " + e.getMessage(), e);
+                return plan;
+            } catch (IllegalArgumentException e) {
+                // 契约不符属于「可修复」的错误：模型写了人话、字段名错、多包了一层对象。
+                // 把校验错误连同它的原文一起回给模型，比直接失败或换成固定计划更有价值。
+                lastError = e;
+                if (attempt >= attempts) {
+                    break;
+                }
+                log.warn("规划输出不符合契约，带错误反馈重试: attempt={}/{}, error={}",
+                        attempt, attempts, e.getMessage());
+                userPrompt = userPrompt + buildRepairHint(response.getContent(), e.getMessage());
             }
-            return fallback(agent, context, e.getMessage());
         }
+
+        throw new LlmException("LLM 规划失败（已尝试 " + attempts + " 次）: "
+                + (lastError == null ? "未知原因" : lastError.getMessage()), lastError);
     }
 
     @Override
@@ -132,9 +162,21 @@ public class LlmPlanner implements Planner {
         return properties.isEnabled() && StringUtils.hasText(properties.getBaseUrl());
     }
 
-    private ExecutionPlan fallback(Agent agent, AgentContext context, String reason) {
-        log.warn("LLM 规划不可用，回退规则 Planner: {}", reason);
-        return fallbackPlanner.generatePlan(agent, context);
+    /**
+     * 重试时追加的修复提示
+     * <p>
+     * 刻意拼进 user 文本，而不是作为一条 assistant 消息回放：历史对话里踩过的坑是，
+     * 小模型看到 assistant 回合会模仿其中的散文风格，进而破坏「只输出 JSON」的契约。
+     */
+    private String buildRepairHint(String previousOutput, String error) {
+        return """
+
+                【上一次输出不合格】%s
+                上一次的原文（仅供定位问题，不要照抄）：
+                %s
+                请只重新输出一个合法的 JSON 对象，字段名必须与上面约定的完全一致，
+                不要解释，不要 markdown 代码块。
+                """.formatted(error, abbreviate(previousOutput, MAX_REPAIR_ECHO_CHARS));
     }
 
     /**

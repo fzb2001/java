@@ -6,7 +6,6 @@ import com.example.miniaagent.llm.planner.LlmPlanner;
 import com.example.miniaagent.llm.planner.PlanResponseParser;
 import com.example.miniaagent.llm.selector.LlmToolSelector;
 import com.example.miniaagent.llm.selector.ToolSelectionParser;
-import com.example.miniaagent.planner.core.DefaultPlanner;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.port.ActionCatalog;
 import com.example.miniaagent.tool.DefaultToolRegistry;
@@ -54,7 +53,6 @@ class LlmLiveSmokeTest {
         properties.setMaxTokens(512);
         properties.setTimeoutMs(30000);
         // 联调时关闭回退：模型输出不合法要暴露出来，而不是被规则 Planner 掩盖
-        properties.setAllowFallback(false);
 
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(10000);
@@ -86,7 +84,7 @@ class LlmLiveSmokeTest {
 
         LlmPlanner planner = new LlmPlanner(
                 client, properties, new PlanResponseParser(new ObjectMapper()),
-                catalog, new DefaultPlanner());
+                catalog);
 
         Agent agent = new Agent();
         agent.setId(1L);

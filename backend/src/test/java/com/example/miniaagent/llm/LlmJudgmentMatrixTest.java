@@ -5,7 +5,6 @@ import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.agent.domain.ConversationTurn;
 import com.example.miniaagent.llm.planner.LlmPlanner;
 import com.example.miniaagent.llm.planner.PlanResponseParser;
-import com.example.miniaagent.planner.core.DefaultPlanner;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.planner.port.ActionCatalog;
@@ -76,7 +75,7 @@ class LlmJudgmentMatrixTest {
         LlmProperties properties = liveProperties();
         LlmPlanner planner = new LlmPlanner(
                 buildClient(properties), properties, new PlanResponseParser(new ObjectMapper()),
-                realCatalog(), new DefaultPlanner());
+                realCatalog());
 
         int exact = 0;
         int directionSafe = 0;
@@ -192,7 +191,6 @@ class LlmJudgmentMatrixTest {
         properties.setApiKey(env("LLM_API_KEY", "ollama"));
         properties.setModel(env("LLM_MODEL", "qwen2.5-coder:1.5b"));
         properties.setPlanTemperature(0.0D);
-        properties.setAllowFallback(false);
         properties.setThinkingEnabled(false);
         properties.setTimeoutMs(120000);
         return properties;

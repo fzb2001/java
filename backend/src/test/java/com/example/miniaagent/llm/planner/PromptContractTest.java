@@ -6,7 +6,6 @@ import com.example.miniaagent.llm.LlmClient;
 import com.example.miniaagent.llm.LlmProperties;
 import com.example.miniaagent.llm.LlmRequest;
 import com.example.miniaagent.llm.LlmResponse;
-import com.example.miniaagent.planner.core.DefaultPlanner;
 import com.example.miniaagent.planner.port.ActionCatalog;
 import com.example.miniaagent.tool.DefaultToolRegistry;
 import com.example.miniaagent.tool.ToolActionCatalog;
@@ -41,7 +40,7 @@ class PromptContractTest {
 
     private String captureSystemPrompt() {
         LlmPlanner planner = new LlmPlanner(client, properties(), new PlanResponseParser(new ObjectMapper()),
-                realCatalog(), new DefaultPlanner());
+                realCatalog());
         // 模型输出无所谓，本测试只关心发出去的那段提示词
         planner.generatePlan(agent(), context());
         return client.lastRequest.getMessages().get(0).getContent();
@@ -165,7 +164,6 @@ class PromptContractTest {
         properties.setBaseUrl("http://localhost:1/v1");
         properties.setApiKey("test-key");
         properties.setModel("test-model");
-        properties.setAllowFallback(true);
         return properties;
     }
 

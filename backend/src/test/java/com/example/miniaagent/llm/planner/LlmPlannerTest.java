@@ -4,21 +4,25 @@ import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.agent.domain.ConversationTurn;
 import com.example.miniaagent.llm.LlmClient;
+import com.example.miniaagent.llm.LlmException;
 import com.example.miniaagent.llm.LlmProperties;
 import com.example.miniaagent.llm.LlmRequest;
 import com.example.miniaagent.llm.LlmResponse;
-import com.example.miniaagent.planner.core.DefaultPlanner;
+import com.example.miniaagent.llm.LlmUnavailableException;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.port.ActionCatalog;
 import com.example.miniaagent.planner.port.ActionDescriptor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -49,7 +53,7 @@ class LlmPlannerTest {
     @Test
     void generatePlan_validResponse_usesLlmPlan() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
 
         ExecutionPlan plan = planner.generatePlan(agent(), context());
 
@@ -60,17 +64,36 @@ class LlmPlannerTest {
         assertEquals("report", plan.getSteps().get(1).getOutputKey());
     }
 
+    /**
+     * 契约不符是可修复的：把校验错误与上次原文一起回给模型，比直接失败更有价值
+     */
     @Test
-    void generatePlan_invalidJson_fallsBackToRulePlanner() {
-        FakeLlmClient client = new FakeLlmClient("抱歉，我无法完成");
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+    void generatePlan_contractViolationThenValid_retrySucceeds() {
+        FakeLlmClient client = new FakeLlmClient("抱歉，我无法完成", VALID_JSON);
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
 
         ExecutionPlan plan = planner.generatePlan(agent(), context());
 
-        assertEquals(1, client.calls);
-        // 规则 Planner 固定三步
-        assertEquals(3, plan.getStepCount());
-        assertEquals("QUERY_METRIC", plan.getSteps().get(0).getAction());
+        assertEquals(2, client.calls, "契约不符应带错误反馈重试一次");
+        assertEquals(2, plan.getStepCount(), "重试成功后应采信这次的计划");
+
+        String retryPrompt = client.lastRequest.getMessages().get(1).getContent();
+        assertTrue(retryPrompt.contains("上一次输出不合格"), "重试提示必须说明上次错在哪");
+        assertTrue(retryPrompt.contains("抱歉，我无法完成"), "要回显上次原文，模型才知道自己写了什么");
+    }
+
+    /**
+     * 重试只做一次：模型彻底不可用时不能无限循环，也不能悄悄给个固定计划
+     */
+    @Test
+    void generatePlan_contractViolationTwice_throws() {
+        FakeLlmClient client = new FakeLlmClient("第一次坏", "第二次还是坏");
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
+
+        LlmException e = assertThrows(LlmException.class, () -> planner.generatePlan(agent(), context()));
+
+        assertEquals(2, client.calls, "重试上限是 2 次尝试，不能更少也不能更多");
+        assertTrue(e.getMessage().contains("已尝试 2 次"), "错误信息要说明尝试过几次");
     }
 
     @Test
@@ -79,7 +102,7 @@ class LlmPlannerTest {
         FakeLlmClient client = new FakeLlmClient("""
                 {"name":"直接回答","goal":"回答用户问题，无需查询服务器数据","steps":[]}
                 """);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
 
         ExecutionPlan plan = planner.generatePlan(agent(), context());
 
@@ -99,7 +122,7 @@ class LlmPlannerTest {
         // 规划是分类判断：实测 1.5B 在 0.2 下同一句话会时而空计划时而三步，必须固定 0
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
         LlmProperties properties = properties(true);
-        LlmPlanner planner = new LlmPlanner(client, properties, parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties, parser(), catalog);
 
         planner.generatePlan(agent(), context());
 
@@ -108,16 +131,16 @@ class LlmPlannerTest {
     }
 
     @Test
-    void generatePlan_disabled_doesNotCallLlm() {
+    void generatePlan_disabled_throwsUnavailableWithoutCalling() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
         LlmProperties disabled = properties(false);
-        LlmPlanner planner = new LlmPlanner(client, disabled, parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, disabled, parser(), catalog);
 
-        ExecutionPlan plan = planner.generatePlan(agent(), context());
+        LlmUnavailableException e = assertThrows(LlmUnavailableException.class,
+                () -> planner.generatePlan(agent(), context()));
 
         assertEquals(0, client.calls, "未启用时不应发起网络调用");
-        assertEquals(3, plan.getStepCount());
-        assertTrue(plan.getSteps().stream().anyMatch(step -> "QUERY_METRIC".equals(step.getAction())));
+        assertTrue(e.getMessage().contains("LLM 未启用"), "错误文案要说清是环境没配好，不是模型答错");
     }
 
     /**
@@ -126,7 +149,7 @@ class LlmPlannerTest {
     @Test
     void generatePlan_promptContainsInputContractAndExample() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
 
         planner.generatePlan(agent(), context());
 
@@ -138,25 +161,27 @@ class LlmPlannerTest {
     }
 
     /**
-     * 模型臆造参数名 → 解析失败 → 回退规则计划，避免"能跑但结果是 unknown"
+     * 模型臆造参数名 → 解析失败 → 重试时要把「可用参数名」喂回去，仍失败则明确抛错。
+     * 关键是绝不能产出「能跑但结果错」的计划。
      */
     @Test
-    void generatePlan_illegalInputParam_fallsBackToRulePlanner() {
+    void generatePlan_illegalInputParam_retryThenThrows() {
         String badJson = """
                 {"name":"坏计划","steps":[
                   {"name":"查指标","action":"QUERY_METRIC","inputMapping":{"CPU使用率":"$.cpuUsage"},"outputKey":"m"}
                 ]}
                 """;
+        // 只给一个：每次调用都返回同样的坏输出，模拟模型怎么教都不改
         FakeLlmClient client = new FakeLlmClient(badJson);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
 
-        ExecutionPlan plan = planner.generatePlan(agent(), context());
+        LlmException e = assertThrows(LlmException.class, () -> planner.generatePlan(agent(), context()));
 
-        assertEquals(1, client.calls);
-        // 回退到规则 Planner：固定三步，且参数名都是真实契约里的
-        assertEquals("服务器指标分析计划", plan.getName());
-        assertEquals(3, plan.getStepCount());
-        assertEquals("$.serverMetrics", plan.getSteps().get(1).getInputMapping().get("metrics"));
+        assertEquals(2, client.calls, "应重试一次再放弃");
+        assertTrue(e.getMessage().contains("CPU使用率"), "错误信息要指出具体哪个参数名不合法");
+
+        String retryPrompt = client.lastRequest.getMessages().get(1).getContent();
+        assertTrue(retryPrompt.contains("serverId"), "重试提示要让模型看到这个 action 真正可用的参数名");
     }
 
     /**
@@ -165,7 +190,7 @@ class LlmPlannerTest {
     @Test
     void generatePlan_includesConversationHistory() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
         AgentContext context = context();
         context.setConversationHistory(List.of(
                 new ConversationTurn("user", "帮我看看 server-003 的内存"),
@@ -185,7 +210,7 @@ class LlmPlannerTest {
     @Test
     void generatePlan_withoutHistory_keepsPromptUnchanged() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
 
         planner.generatePlan(agent(), context());
 
@@ -201,7 +226,7 @@ class LlmPlannerTest {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
         LlmProperties properties = properties(true);
         properties.setHistoryMaxChars(40);
-        LlmPlanner planner = new LlmPlanner(client, properties, parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties, parser(), catalog);
         AgentContext context = context();
         context.setConversationHistory(List.of(
                 new ConversationTurn("user", "很久以前的问题：查一下 server-001 的 CPU"),
@@ -221,7 +246,7 @@ class LlmPlannerTest {
     @Test
     void generatePlan_historyIsNotInjectedAsAssistantMessage() {
         FakeLlmClient client = new FakeLlmClient(VALID_JSON);
-        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog, new DefaultPlanner());
+        LlmPlanner planner = new LlmPlanner(client, properties(true), parser(), catalog);
         AgentContext context = context();
         context.setConversationHistory(List.of(
                 new ConversationTurn("assistant", "上一轮的报告内容")));
@@ -239,7 +264,6 @@ class LlmPlannerTest {
         properties.setBaseUrl("http://localhost:1/v1");
         properties.setApiKey("test-key");
         properties.setModel("deepseek-flash");
-        properties.setAllowFallback(true);
         return properties;
     }
 
@@ -263,20 +287,25 @@ class LlmPlannerTest {
         return context;
     }
 
+    /**
+     * 按顺序返回预设输出；只给一个时每次都返回同一个（模拟稳定行为）
+     */
     private static class FakeLlmClient implements LlmClient {
 
-        private final String content;
+        private final Deque<String> responses;
         private int calls;
         private LlmRequest lastRequest;
 
-        private FakeLlmClient(String content) {
-            this.content = content;
+        private FakeLlmClient(String... contents) {
+            this.responses = new ArrayDeque<>(List.of(contents));
         }
 
         @Override
         public LlmResponse chat(LlmRequest request) {
             calls++;
             lastRequest = request;
+            // 剩余多个时消费一个；只剩一个时重复使用，便于「每次都返回同样的坏输出」这类用例
+            String content = responses.size() > 1 ? responses.poll() : responses.peek();
             return LlmResponse.builder()
                     .content(content)
                     .model("fake-model")

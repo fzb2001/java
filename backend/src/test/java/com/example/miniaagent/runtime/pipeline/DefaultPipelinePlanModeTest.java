@@ -7,7 +7,7 @@ import com.example.miniaagent.event.DefaultEventBus;
 import com.example.miniaagent.event.ExecutionPlanCompletedEvent;
 import com.example.miniaagent.event.PlanStepCompletedEvent;
 import com.example.miniaagent.event.PlanStepStartedEvent;
-import com.example.miniaagent.planner.core.DefaultPlanner;
+import com.example.miniaagent.planner.support.TestPlans;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.planner.model.PlanStep;
@@ -79,7 +79,7 @@ class DefaultPipelinePlanModeTest {
 
     @Test
     void executePlan_runsMetricAnalysisEndToEnd() {
-        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        ExecutionPlan plan = TestPlans.threeStep();
 
         RuntimeResult result = new RuntimeResult();
         result.setAgentId(1L);
@@ -126,7 +126,7 @@ class DefaultPipelinePlanModeTest {
         eventBus.subscribe(PlanStepCompletedEvent.class, e -> completed.incrementAndGet());
         eventBus.subscribe(ExecutionPlanCompletedEvent.class, e -> planCompleted.incrementAndGet());
 
-        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        ExecutionPlan plan = TestPlans.threeStep();
         pipeline.executePlan(contextAgent(), context, plan, new RuntimeResult());
 
         assertEquals(3, started.get(), "应发布 3 次 PlanStepStartedEvent");
@@ -137,7 +137,7 @@ class DefaultPipelinePlanModeTest {
     @Test
     void executePlan_failsFastOnUnknownAction() {
         // 构造一个无对应 Capability/Tool 的计划
-        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        ExecutionPlan plan = TestPlans.threeStep();
         plan.getSteps().get(1).setAction("NONEXISTENT_TOOL");
 
         RuntimeResult result = new RuntimeResult();
@@ -169,7 +169,7 @@ class DefaultPipelinePlanModeTest {
      */
     @Test
     void executePlan_literalInput_passesValueThrough() {
-        ExecutionPlan plan = new DefaultPlanner().generatePlan(contextAgent(), context);
+        ExecutionPlan plan = TestPlans.threeStep();
         plan.getSteps().get(0).getInputMapping().put("serverId", "server-003");
 
         RuntimeResult result = pipeline.executePlan(contextAgent(), context, plan, new RuntimeResult());

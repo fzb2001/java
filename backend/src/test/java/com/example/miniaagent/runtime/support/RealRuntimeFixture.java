@@ -1,7 +1,7 @@
 package com.example.miniaagent.runtime.support;
 
 import com.example.miniaagent.event.DefaultEventBus;
-import com.example.miniaagent.planner.core.DefaultPlanner;
+import com.example.miniaagent.planner.support.TestPlans;
 import com.example.miniaagent.planner.node.PlannerNode;
 import com.example.miniaagent.runtime.core.DefaultAgentRuntime;
 import com.example.miniaagent.runtime.core.lifecycle.DefaultRuntimeLifecycle;
@@ -30,7 +30,7 @@ public class RealRuntimeFixture {
         // 因此这里的节点列表为空不影响真实链路
         DefaultPipeline planExecutor = new DefaultPipeline(List.of(), emptyRegistry, toolSelector, eventBus);
         ExecutorNode executorNode = new ExecutorNode(new AgentExecutor(), planExecutor);
-        PlannerNode plannerNode = new PlannerNode(new DefaultPlanner());
+        PlannerNode plannerNode = new PlannerNode(TestPlans.planner(TestPlans.threeStep()));
 
         DefaultPipeline pipeline = new DefaultPipeline(
                 List.of(plannerNode, executorNode), emptyRegistry, toolSelector, eventBus);

@@ -62,9 +62,15 @@ public class LlmProperties {
     private boolean jsonMode = false;
 
     /**
-     * LLM 不可用或调用失败时是否回退规则 Planner
+     * 规划最大尝试次数（含首次）
+     * <p>
+     * 只在「模型输出了内容但不符合契约」时重试（带错误反馈），
+     * 传输层错误（超时 / 401 / 5xx）不重试——那类问题重试只会让等待翻倍。
+     * 设为 1 表示不重试。
+     * <p>
+     * 替代了原来的 {@code allow-fallback}：规则 Planner 已移除，没有「回退」这个选项了。
      */
-    private boolean allowFallback = true;
+    private int planMaxAttempts = 2;
 
     /**
      * 是否启用流式作答

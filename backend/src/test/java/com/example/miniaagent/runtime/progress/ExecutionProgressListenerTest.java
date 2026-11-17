@@ -3,7 +3,7 @@ package com.example.miniaagent.runtime.progress;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.event.DefaultEventBus;
-import com.example.miniaagent.planner.core.DefaultPlanner;
+import com.example.miniaagent.planner.support.TestPlans;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.planner.node.PlannerNode;
@@ -109,7 +109,7 @@ class ExecutionProgressListenerTest {
         DefaultEventBus eventBus = new DefaultEventBus();
         DefaultPipeline planExecutor = new DefaultPipeline(List.of(), registry, selector, eventBus);
         ExecutorNode executorNode = new ExecutorNode(new AgentExecutor(), planExecutor);
-        PlannerNode plannerNode = new PlannerNode(new DefaultPlanner());
+        PlannerNode plannerNode = new PlannerNode(TestPlans.planner(TestPlans.threeStep()));
         return new DefaultPipeline(List.of(plannerNode, executorNode), registry, selector, eventBus);
     }
 

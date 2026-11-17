@@ -54,7 +54,10 @@ app:
     timeout-ms: 30000
     # 端点不支持 response_format 时保持 false，仅靠提示词约束 JSON 输出
     json-mode: false
-    allow-fallback: true
+    # 规划最大尝试次数（含首次）：仅在「模型输出了内容但不符合契约」时带错误反馈重试；
+    # 超时 / 401 / 5xx 不重试。设为 1 表示不重试
+    # 注：规则 Planner 已移除，不再有 allow-fallback
+    plan-max-attempts: ${LLM_PLAN_MAX_ATTEMPTS:2}
     # 是否启用流式作答（仅流式接口生效，同步接口始终走阻塞调用）
     stream-enabled: ${LLM_STREAM_ENABLED:true}
     # 请求 stream_options.include_usage；Ollama 兼容端点不返回 usage，个别网关不认该字段，可关

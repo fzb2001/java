@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.io.IOException;
@@ -71,6 +72,8 @@ public class OpenAiCompatibleClient implements LlmClient {
         } catch (RestClientResponseException e) {
             throw new LlmException("LLM 调用失败: HTTP " + e.getStatusCode().value()
                     + " " + abbreviate(e.getResponseBodyAsString()), e);
+        } catch (ResourceAccessException e) {
+            throw endpointUnreachable(e, "LLM 调用失败");
         } catch (LlmException e) {
             throw e;
         } catch (Exception e) {
@@ -109,6 +112,8 @@ public class OpenAiCompatibleClient implements LlmClient {
                     response.getContent() == null ? 0 : response.getContent().length(),
                     response.getFinishReason());
             return response;
+        } catch (ResourceAccessException e) {
+            throw endpointUnreachable(e, "LLM 流式调用失败");
         } catch (LlmException e) {
             throw e;
         } catch (Exception e) {
@@ -179,6 +184,18 @@ public class OpenAiCompatibleClient implements LlmClient {
      */
     private LlmResponse parse(String raw) {
         return new SseStreamParser(objectMapper, properties.getModel()).parseFull(raw);
+    }
+
+    /**
+     * 端点不可达（连接被拒 / 读超时）
+     * <p>
+     * 这是最常见的故障：模型服务没起来、base-url 写错、网络不通。
+     * 仅抛出底层 I/O 报文对使用者没有行动指引，这里补上该查什么。
+     */
+    private LlmException endpointUnreachable(Exception cause, String prefix) {
+        return new LlmException(prefix + "：端点不可达（" + properties.getBaseUrl() + "）—— "
+                + cause.getMessage()
+                + "。请确认模型服务已启动，或检查 LLM_BASE_URL 配置", cause);
     }
 
     private String abbreviate(String text) {
