@@ -39,6 +39,11 @@ public class SseStreamParser {
     private static final char BOM = '\uFEFF';
 
     /**
+     * 异常消息里回显原始响应的长度上限
+     */
+    private static final int RAW_ECHO_LIMIT = 300;
+
+    /**
      * 流被提前结束时使用的 finishReason，调用方据此判断「回答可能不完整」
      */
     public static final String FINISH_INTERRUPTED = "interrupted";
@@ -127,7 +132,12 @@ public class SseStreamParser {
             JsonNode choice = root.path("choices").path(0);
             String content = choice.path("message").path("content").asText(null);
             if (!StringUtils.hasText(content)) {
-                throw new LlmException("LLM 返回内容为空");
+                // 带上现场：推理模型常把 token 预算耗在 reasoning_content 上导致 content 为空，
+                // finish_reason=length 与 reasoning 长度是判断这一点的唯一依据
+                throw new LlmException("LLM 返回内容为空（finish_reason="
+                        + choice.path("finish_reason").asText("null")
+                        + ", reasoning_len=" + choice.path("message").path("reasoning_content").asText("").length()
+                        + "）；原始响应: " + echo(raw));
             }
             return LlmResponse.builder()
                     .content(content)
@@ -138,8 +148,18 @@ public class SseStreamParser {
         } catch (LlmException e) {
             throw e;
         } catch (Exception e) {
-            throw new LlmException("LLM 响应解析失败: " + e.getMessage(), e);
+            throw new LlmException("LLM 响应解析失败: " + e.getMessage() + "；原始响应: " + echo(raw), e);
         }
+    }
+
+    private String echo(String raw) {
+        if (raw == null) {
+            return "<null>";
+        }
+        String compact = raw.replaceAll("\\s+", " ").trim();
+        return compact.length() <= RAW_ECHO_LIMIT
+                ? compact
+                : compact.substring(0, RAW_ECHO_LIMIT) + "...";
     }
 
     /**

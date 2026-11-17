@@ -193,6 +193,7 @@ class LlmJudgmentMatrixTest {
         properties.setModel(env("LLM_MODEL", "qwen2.5-coder:1.5b"));
         properties.setPlanTemperature(0.0D);
         properties.setAllowFallback(false);
+        properties.setThinkingEnabled(false);
         properties.setTimeoutMs(120000);
         return properties;
     }

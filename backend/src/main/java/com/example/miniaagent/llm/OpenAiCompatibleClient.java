@@ -17,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
 /**
  * OpenAI 兼容协议的 LLM 客户端
  * <p>
@@ -29,6 +28,16 @@ import java.util.Map;
 public class OpenAiCompatibleClient implements LlmClient {
 
     private static final int ERROR_BODY_LIMIT = 300;
+
+    /**
+     * 显式声明 UTF-8
+     * <p>
+     * 不带 charset 的 {@code application/json} 会让部分网关按 ISO-8859-1 解析请求体，
+     * 中文提示词变成乱码送达模型，模型再输出结构错乱的 JSON（实测智谱端点即如此：
+     * 返回里中文字段名被破坏成 {@code "action!!"}，解析必然失败）。
+     */
+    private static final MediaType JSON_UTF8 =
+            new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8);
 
     private final RestClient restClient;
     private final LlmProperties properties;
@@ -48,7 +57,7 @@ public class OpenAiCompatibleClient implements LlmClient {
         try {
             String raw = restClient.post()
                     .uri("/chat/completions")
-                    .contentType(MediaType.APPLICATION_JSON)
+                    .contentType(JSON_UTF8)
                     .headers(this::applyAuth)
                     .body(body)
                     .retrieve()
@@ -81,7 +90,7 @@ public class OpenAiCompatibleClient implements LlmClient {
         try {
             LlmResponse response = restClient.post()
                     .uri("/chat/completions")
-                    .contentType(MediaType.APPLICATION_JSON)
+                    .contentType(JSON_UTF8)
                     .accept(MediaType.TEXT_EVENT_STREAM)
                     .headers(this::applyAuth)
                     .body(body)
@@ -122,6 +131,10 @@ public class OpenAiCompatibleClient implements LlmClient {
         }
         if (request.isJsonMode()) {
             body.put("response_format", Map.of("type", "json_object"));
+        }
+        // 只在不允许思考时发送该字段；开启（默认）时不发，避免不支持它的端点报错
+        if (!properties.isThinkingEnabled()) {
+            body.put("thinking", Map.of("type", "disabled"));
         }
         return body;
     }

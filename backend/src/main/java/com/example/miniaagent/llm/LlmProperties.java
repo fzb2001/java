@@ -88,6 +88,19 @@ public class LlmProperties {
     private boolean toolSelectionEnabled = true;
 
     /**
+     * 是否允许模型「思考」再回答
+     * <p>
+     * 只对推理型端点有意义（智谱 GLM-4.x 通过 {@code thinking} 字段控制）。
+     * 关闭时会在请求体里显式发送 {@code "thinking":{"type":"disabled"}}；
+     * 开启（默认）时<b>不发送任何字段</b>，因此对不支持该参数的端点零影响。
+     * <p>
+     * <b>为什么要能关</b>：规划是一个分类判断，不需要长链推理；实测 glm-4.7 在开启思考时
+     * 会先把 token 预算耗尽在 {@code reasoning_content} 上，返回的 {@code content} 为空，
+     * 客户端只读 content，于是整轮规划被判成失败。
+     */
+    private boolean thinkingEnabled = true;
+
+    /**
      * 是否启用作答节点（关闭后 RuntimeResult.data 仍是最后一步工具的输出）
      */
     private boolean answerEnabled = true;
