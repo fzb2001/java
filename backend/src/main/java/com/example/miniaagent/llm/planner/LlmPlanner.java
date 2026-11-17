@@ -13,6 +13,7 @@ import com.example.miniaagent.planner.core.Planner;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.port.ActionCatalog;
 import com.example.miniaagent.planner.port.ActionDescriptor;
+import com.example.miniaagent.planner.port.ToolParameter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Primary;
@@ -196,36 +197,47 @@ public class LlmPlanner implements Planner {
     /**
      * 输出单个 action 的契约
      * <p>
-     * 输出字段过多时截断，避免小模型上下文被撑爆（深度版有十余个字段）。
+     * 分三块：一句话描述、参数契约、产出字段名。
+     * 参数用「名称：类型，可选/必填，说明」而不是括号嵌套，小模型更容易对齐；
+     * 产出只列字段名（字段说明对编排无价值，见 {@link ActionDescriptor} 的类注释）。
      */
     private void appendAction(StringBuilder prompt, ActionDescriptor action) {
         prompt.append("- ").append(action.action()).append("：")
                 .append(StringUtils.hasText(action.description()) ? action.description() : "无描述")
                 .append('\n');
+        if (StringUtils.hasText(action.whenToUse())) {
+            prompt.append("  何时用：").append(action.whenToUse()).append('\n');
+        }
+        if (StringUtils.hasText(action.whenNotToUse())) {
+            prompt.append("  何时不用：").append(action.whenNotToUse()).append('\n');
+        }
         if (action.hasInputContract()) {
             prompt.append("  输入参数：");
-            appendSchemaEntries(prompt, action.inputParams());
+            appendParams(prompt, action.inputParams());
         }
-        if (!action.outputFields().isEmpty()) {
-            prompt.append("  输出字段：");
-            appendSchemaEntries(prompt, action.outputFields());
+        if (!action.provides().isEmpty()) {
+            prompt.append("  产出：").append(String.join("、", action.provides())).append('\n');
         }
     }
 
-    private void appendSchemaEntries(StringBuilder prompt, Map<String, String> schema) {
-        int limit = Math.min(schema.size(), MAX_SCHEMA_FIELDS_PER_LINE);
+    private void appendParams(StringBuilder prompt, Map<String, ToolParameter> params) {
+        int limit = Math.min(params.size(), MAX_SCHEMA_FIELDS_PER_LINE);
         int index = 0;
-        for (Map.Entry<String, String> entry : schema.entrySet()) {
+        for (ToolParameter param : params.values()) {
             if (index >= limit) {
-                prompt.append(" 等 ").append(schema.size()).append(" 项");
+                prompt.append(" 等 ").append(params.size()).append(" 项");
                 break;
             }
             if (index > 0) {
                 prompt.append('；');
             }
-            prompt.append(entry.getKey());
-            if (StringUtils.hasText(entry.getValue())) {
-                prompt.append('（').append(entry.getValue()).append('）');
+            prompt.append(param.name()).append('：');
+            if (StringUtils.hasText(param.type())) {
+                prompt.append(param.type());
+            }
+            prompt.append(param.required() ? "，必填" : "，可选");
+            if (StringUtils.hasText(param.description())) {
+                prompt.append("，").append(param.description());
             }
             index++;
         }

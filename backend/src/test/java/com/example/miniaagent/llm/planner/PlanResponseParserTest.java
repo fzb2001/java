@@ -26,11 +26,11 @@ class PlanResponseParserTest {
     private final PlanResponseParser parser = new PlanResponseParser(new ObjectMapper());
 
     private final List<ActionDescriptor> actions = List.of(
-            new ActionDescriptor("QUERY_METRIC", "查询服务器指标",
+            ActionDescriptor.legacy("QUERY_METRIC", "查询服务器指标",
                     Map.of("serverId", "String，服务器ID"), Map.of("cpu", "int，CPU使用率")),
-            new ActionDescriptor("ANALYZE_METRIC", "分析指标",
+            ActionDescriptor.legacy("ANALYZE_METRIC", "分析指标",
                     Map.of("metrics", "Object，QUERY_METRIC 的输出"), Map.of("level", "String，级别")),
-            new ActionDescriptor("GENERATE_REPORT", "生成报告",
+            ActionDescriptor.legacy("GENERATE_REPORT", "生成报告",
                     Map.of("metrics", "Object，指标", "analysis", "Object，分析结果"),
                     Map.of("report", "String，报告")));
 
@@ -202,7 +202,7 @@ class PlanResponseParserTest {
      */
     @Test
     void parse_unionContract_acceptsFieldsFromAnyImplementation() {
-        List<ActionDescriptor> union = List.of(new ActionDescriptor("QUERY_METRIC", "查询指标",
+        List<ActionDescriptor> union = List.of(ActionDescriptor.legacy("QUERY_METRIC", "查询指标",
                 Map.of("serverId", "String"), Map.of("cpu", "int", "load1", "double")));
         String raw = """
                 {"steps":[{"name":"查","action":"QUERY_METRIC",

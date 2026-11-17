@@ -38,11 +38,11 @@ class LlmPlannerTest {
             """;
 
     private final ActionCatalog catalog = () -> List.of(
-            new ActionDescriptor("QUERY_METRIC", "查询服务器指标",
+            ActionDescriptor.legacy("QUERY_METRIC", "查询服务器指标",
                     Map.of("serverId", "String，服务器ID"), Map.of("cpu", "int，CPU使用率%")),
-            new ActionDescriptor("ANALYZE_METRIC", "分析指标异常",
+            ActionDescriptor.legacy("ANALYZE_METRIC", "分析指标异常",
                     Map.of("metrics", "Object，QUERY_METRIC 的输出"), Map.of("level", "String，级别")),
-            new ActionDescriptor("GENERATE_REPORT", "生成报告",
+            ActionDescriptor.legacy("GENERATE_REPORT", "生成报告",
                     Map.of("metrics", "Object，指标", "analysis", "Object，分析结果"),
                     Map.of("report", "String，报告")));
 

@@ -6,6 +6,7 @@ import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.planner.model.PlanStepStatus;
 import com.example.miniaagent.planner.port.ActionDescriptor;
+import com.example.miniaagent.planner.port.ToolParameter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -42,13 +43,6 @@ import java.util.UUID;
 public class PlanResponseParser {
 
     private static final int MAX_STEPS = 8;
-
-    /**
-     * 可接收字面量的参数类型前缀（与 Tool 元数据里的类型描述对齐）
-     */
-    private static final List<String> SCALAR_TYPE_PREFIXES = List.of(
-            "String", "int", "Integer", "long", "Long", "double", "Double",
-            "float", "Float", "boolean", "Boolean", "Number");
 
     private final ObjectMapper objectMapper;
 
@@ -170,29 +164,13 @@ public class PlanResponseParser {
                 continue;
             }
             // 字面量：只有标量参数可以用，结构型参数必须引用上游结果
-            String typeHint = descriptor == null ? null : descriptor.inputParams().get(entry.getKey());
-            if (typeHint != null && !isScalarType(typeHint)) {
+            ToolParameter param = descriptor == null ? null : descriptor.inputParams().get(entry.getKey());
+            if (param != null && !param.scalar()) {
                 throw new IllegalArgumentException("第 " + index + " 步（" + action + "）的参数 \""
-                        + entry.getKey() + "\" 需要 " + typeHint
+                        + entry.getKey() + "\" 需要 " + param.type()
                         + "，必须用 \"$.<outputKey>\" 引用上游结果，不能写字面量: " + value);
             }
         }
-    }
-
-    /**
-     * 依据参数说明的首个类型词判断是否标量
-     * <p>
-     * 说明文本由 Tool 元数据提供（如 "String，服务器ID"）。
-     * 这是临时约定，后续可改为结构化的 schema（type/required/description）。
-     */
-    private boolean isScalarType(String typeHint) {
-        String hint = typeHint.trim();
-        for (String scalar : SCALAR_TYPE_PREFIXES) {
-            if (hint.startsWith(scalar)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private Map<String, ActionDescriptor> indexActions(List<ActionDescriptor> actions) {
