@@ -187,17 +187,28 @@ Planner 与 Runtime 职责严格分离。
 
 # 九、演进路线（Evolution）
 
-## Version 1
+## Version 1（已移除）
 
-Rule Planner：使用固定规则生成 ExecutionPlan（当前 `DefaultPlanner`）。
+Rule Planner：使用固定规则生成 ExecutionPlan（原 `DefaultPlanner`，写死「查询→分析→报告」三步、零分支）。
 
-## Version 2
+已于 ADR-010 删除。原因：它作为兜底时会把「理解用户意图」静默降级成「永远走同一条流水线」，
+对「你好」这类请求也去查指标，而调用方看到的是 `success=true` —— 假成功比明确失败更难排查。
 
-LLM Planner：由 LLM 自动生成 ExecutionPlan。
+## Version 2（当前）
 
-## Version 3
+LLM Planner（`LlmPlanner`，唯一实现）：由模型在一次调用里同时完成两件事 ——
+判断本次是否需要工具，以及生成 0-8 步计划。
+
+- 0 步表示「不需要工具」，由作答节点直接用模型知识回答（ADR-009）
+- 工具能力对模型完全可见，包括基础版与全量版的差异（ADR-010）
+- 契约不符 → 带错误反馈重试一次；仍失败或端点不可达 → 明确报错，不降级
+
+## Version 3（未开始）
 
 Hybrid Planner：根据任务类型自动选择 Rule / LLM Planner。
+前提是 Rule Planner 真的具备判断能力 —— 否则它只是在制造假成功。
+更现实的路径是先引入「观察-再规划」闭环（拿到工具结果后决定是否补步骤），
+而不是复活一个固定编排。
 
 最终返回统一 ExecutionPlan，Runtime 无需修改。
 

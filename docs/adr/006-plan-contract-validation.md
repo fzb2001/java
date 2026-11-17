@@ -3,6 +3,7 @@
 - 状态：已采纳
 - 日期：2026-11-12
 - 关联：ADR-003（Capability → Tool 两级解析）、ADR-004（AgentContext 唯一通信通道）、ADR-005（LLM 参与工具选择）
+- **修订**：[ADR-010](010-llm-decides-tool-usage.md) 起，契约为 `ToolParameter` 结构化形式；契约校验失败不再是「回退规则计划」，而是带错误反馈重试一次后抛错
 
 ## 背景
 

@@ -3,6 +3,7 @@
 - **状态**：已采纳
 - **日期**：2026-11-09
 - **相关**：ADR-003（Planner 与 ExecutionPlan 分离）、ADR-004（AgentContext 作为唯一通信通道）
+- **修订**：工具可见性与选型空间的结论已被 [ADR-010](010-llm-decides-tool-usage.md) 部分修订 —— 深度版已拆为独立 action，`query-metric` 与 `query-metric-deep` 不再共存于 `QUERY_METRIC`，选择器在真实工具集上恒走 single 短路（两级解析机制本身保留）
 - **影响模块**：`tool`、`llm`、`runtime/pipeline`、`agent/domain/ExecutionHistory`
 
 ## 背景
