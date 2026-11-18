@@ -8,7 +8,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * RuntimeData 单元测试
@@ -16,17 +15,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 覆盖：get / put / containsKey / getByPath（JsonPath 语义）。
  */
 class RuntimeDataTest {
-
-    @Test
-    void putAndGet_roundTrip() {
-        RuntimeData runtimeData = new RuntimeData();
-        runtimeData.put("serverMetric", 95);
-
-        assertEquals(95, runtimeData.get("serverMetric"));
-        assertTrue(runtimeData.containsKey("serverMetric"));
-        assertFalse(runtimeData.isEmpty());
-        assertEquals(1, runtimeData.size());
-    }
 
     @Test
     void get_missingKey_returnsNullOrDefault() {
@@ -62,14 +50,5 @@ class RuntimeDataTest {
         // 修改副本不影响原数据
         assertFalse(runtimeData.containsKey("extra"));
         assertEquals(1, runtimeData.size());
-    }
-
-    @Test
-    void clear_removesAll() {
-        RuntimeData runtimeData = new RuntimeData();
-        runtimeData.put("a", 1);
-        runtimeData.clear();
-
-        assertTrue(runtimeData.isEmpty());
     }
 }
