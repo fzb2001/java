@@ -1,0 +1,113 @@
+# Mini Enterprise Agent Platform
+
+一个可运行、可讲清的最小 Agent 运行时：**意图分析 → 规划 → 选工具 → 执行 → 作答**，并逐步补齐记忆、轨迹、反思、多 Agent 协作。
+
+个人学习项目，不做商业产品。架构上刻意保持模块化单体（DDD 分包），每个机制都要能回答「为什么这样设计、边界在哪、替代方案是什么」。
+
+## 当前状态
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| V1 | Runtime / Lifecycle / Pipeline、两阶段 Tool 解析、事件总线 | 完成 |
+| V1.1 | 节点模式与计划模式收敛、LLM Planner、LLM Tool 选择器 | 完成 |
+| V2 · M1 | Memory：N 轮窗口 + 消息落库 + 注入提示词 | 完成 |
+| V2 · M2 | Trace：轨迹落库 + 查询 API | 进行中 |
+| V2 · M3 | Reflection：失败后判重试 / 换工具 / 放弃 | 未开始 |
+| V2 · M4 | Multi-Agent：两个 Agent 串行协作 | 未开始 |
+
+里程碑定义见 [docs/PRD.md](docs/PRD.md)。
+
+## 执行链路
+
+```
+POST /api/runtime/stream
+  └─ RuntimeController → DefaultAgentRuntime → DefaultRuntimeLifecycle
+       └─ DefaultPipeline.execute()  按 @Order 串联节点
+            MemoryLoadNode(0)     加载历史窗口 + 跨轮事实
+            PlannerNode(1)        LLM 判断是否需要工具 → ExecutionPlan
+            ExecutorNode(2)       逐步执行计划（Capability → Tool 两阶段解析）
+            ResponderNode(3)      LLM 基于步骤结果流式作答
+            MemoryPersistNode(4)  落库 user / assistant 消息
+```
+
+关键约束：节点之间**只通过 `AgentContext` 共享数据**，不直接互相调用；阶段状态随请求隔离，不存在单例可变状态。
+
+## 快速启动
+
+### 1. 准备数据库
+
+```bash
+mysql -uroot -p < backend/src/main/resources/schema.sql
+```
+
+`schema.sql` 不会随应用启动自动执行（脚本内含 `CREATE DATABASE`，交给手工初始化更可控）。
+
+### 2. 启动后端
+
+```bash
+cd backend
+mvn spring-boot:run          # 默认 dev profile，端口 8080
+```
+
+开发环境默认连接 `localhost:3306/mini_agent`，账号 `root / 123456`，可用环境变量覆盖：
+`MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD`。
+
+### 3. 配置 LLM
+
+后端没有规则兜底，**LLM 不可用时规划会直接失败**。开发环境默认走本机 Ollama：
+
+```bash
+export LLM_BASE_URL=http://localhost:11434/v1
+export LLM_MODEL=qwen2.5-coder:1.5b
+```
+
+改用远程 OpenAI 兼容端点时，额外设置 `LLM_API_KEY`。生产 profile 强制要求显式配置，缺失会在启动时失败。
+
+### 4. 启动前端
+
+```bash
+cd frontend
+npm install
+npm run dev                  # 端口 5173，/api 代理到 8080
+```
+
+首次进入页面点击「初始化 Agent」创建默认 Agent，即可开始对话。
+
+## 目录结构
+
+```
+backend/src/main/java/com/example/miniaagent/
+├─ agent/       Agent 定义与 CRUD；AgentContext / RuntimeData / ExecutionHistory
+├─ runtime/     执行链：Runtime、Lifecycle、Pipeline 与节点、SSE 入口
+├─ planner/     Planner 端口、ExecutionPlan 领域模型、PlannerNode
+├─ llm/         OpenAI 兼容客户端、LlmPlanner、LlmToolSelector、SSE 解析
+├─ tool/        Capability / Tool 注册与选择、4 个 demo 工具
+├─ memory/      会话与消息持久化、窗口加载与落库节点
+├─ event/       领域事件总线（为可观测与后续协作预留）
+└─ common/      统一响应 R、全局异常处理、CORS、MDC
+
+frontend/src/
+├─ api/         axios 封装（普通接口）与 SSE 流式封装
+├─ stores/      Pinia 会话状态
+├─ views/chat/  单页聊天界面
+├─ components/  Markdown 渲染
+└─ types/       与后端 DTO 对应的类型定义
+```
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
+| [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
+| [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-011 |
+| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory |
+| [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
+
+## 已知限制
+
+- 工具是 demo 级 mock：`MetricFixtures` 里硬编码 server-001/002/003 的指标，没有真实采集
+- 测试全部是单元测试与 standalone MockMvc，**没有 `@SpringBootTest`**，也没有 MySQL 集成测试
+- Trace 落库后暂无前端时间线视图（先交付 API）
+- 前端 Element Plus 全量引入，主包约 1 MB
+- dev profile 的数据库口令与 CORS `*` 仅为本地便利，生产必须走环境变量白名单

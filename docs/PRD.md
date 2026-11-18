@@ -6,7 +6,7 @@
 | 状态 | 已确认 |
 | 日期 | 2026-11-11 |
 | 定位 | 个人学习项目，非商业产品 |
-| 相关文档 | [平台蓝图](00-blueprint/00-platform-blueprint.md)、[架构原则](01-principles/01-architecture-principles.md)、[ADR](adr/) |
+| 相关文档 | [架构原则](principles.md)、[ADR](adr/)、[模块设计](design/) |
 
 ---
 
