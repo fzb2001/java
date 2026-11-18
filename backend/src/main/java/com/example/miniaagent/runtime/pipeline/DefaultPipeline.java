@@ -148,6 +148,7 @@ public class DefaultPipeline implements Pipeline {
                 publishPlanStepStartedEvent(plan, currentStep, context.getTraceId());
                 notifyQuietly(context, listener -> listener.onStepStarted(currentStep, stepIndex, stepCount));
 
+                Tool tool = null;
                 try {
                     // 3. 准备输入参数（从 RuntimeData 中按 inputMapping 提取）- 文档 §7
                     Map<String, Object> toolInput = prepareInput(currentStep, context);
@@ -158,7 +159,7 @@ public class DefaultPipeline implements Pipeline {
                     if (resolved == null) {
                         throw new RuntimeException("No executable tool for action: " + action);
                     }
-                    Tool tool = resolved.tool();
+                    tool = resolved.tool();
                     log.info("步骤 {} 选择工具: {}（来源={}，理由={}）",
                             currentStep.getName(), resolved.selection().toolId(),
                             resolved.selection().source(), resolved.selection().reason());
@@ -210,7 +211,8 @@ public class DefaultPipeline implements Pipeline {
                     context.getExecutionHistory().addEntry(
                             currentStep.getStepId(),
                             currentStep.getAction(),
-                            currentStep.getAction(),
+                            // 失败可能发生在工具解析之前，此时没有工具名，退回 action 但保持与成功分支同口径
+                            tool != null ? tool.getClass().getSimpleName() : currentStep.getAction(),
                             null,
                             null,
                             false,
@@ -264,6 +266,10 @@ public class DefaultPipeline implements Pipeline {
             plan.touch();
             result.setSuccess(false);
             result.setErrorMessage(e.getMessage());
+            // 这里失败在步骤循环之外（如拿不到当前步骤），不会走进步骤内的时间统计；
+            // 不补耗时会让轨迹与日志出现「有 startTime 没有 duration」的空档。
+            result.setDuration(System.currentTimeMillis() - startTime);
+            result.setEndTime(System.currentTimeMillis());
         }
 
         return result;

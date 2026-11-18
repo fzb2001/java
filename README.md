@@ -101,13 +101,13 @@ frontend/src/
 | [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
 | [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
 | [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-011 |
-| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool |
+| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace |
 | [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
 
 ## 已知限制
 
 - 工具是 demo 级 mock：`MetricFixtures` 里硬编码 server-001/002/003 的指标，没有真实采集
 - 测试全部是单元测试与 standalone MockMvc，**没有 `@SpringBootTest`**，也没有 MySQL 集成测试
-- Trace 落库后暂无前端时间线视图（先交付 API）
+- Trace 已落库并提供查询 API，但暂无前端时间线视图
 - 前端 Element Plus 全量引入，主包约 1 MB
 - dev profile 的数据库口令与 CORS `*` 仅为本地便利，生产必须走环境变量白名单

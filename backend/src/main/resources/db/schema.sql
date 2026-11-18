@@ -38,3 +38,44 @@ CREATE TABLE IF NOT EXISTS chat_message (
     INDEX idx_conv_id (conversation_id, id),
     INDEX idx_trace (trace_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会话消息表';
+
+CREATE TABLE IF NOT EXISTS execution_trace (
+    trace_id          VARCHAR(64)  NOT NULL COMMENT '执行链路ID',
+    conversation_id   VARCHAR(64)  DEFAULT NULL COMMENT '会话ID',
+    agent_id          BIGINT       DEFAULT NULL COMMENT 'Agent ID',
+    user_input        MEDIUMTEXT   COMMENT '本轮用户输入',
+    plan_id           VARCHAR(64)  DEFAULT NULL COMMENT '计划ID',
+    goal              TEXT         COMMENT '计划目标',
+    status            VARCHAR(32)  DEFAULT NULL COMMENT 'PlanStatus 枚举 code',
+    success           TINYINT      NOT NULL DEFAULT 0 COMMENT '是否成功',
+    error_message     TEXT         COMMENT '失败原因',
+    step_count        INT          DEFAULT 0 COMMENT '步骤数',
+    duration_ms       BIGINT       DEFAULT 0 COMMENT '总耗时（毫秒）',
+    model_name        VARCHAR(64)  DEFAULT NULL COMMENT '最后一次调用的模型',
+    prompt_tokens     INT          DEFAULT NULL COMMENT '提示词 token（端点不返回时为空）',
+    completion_tokens INT          DEFAULT NULL COMMENT '生成 token（端点不返回时为空）',
+    create_time       DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (trace_id),
+    INDEX idx_conv_time (conversation_id, create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='执行轨迹（一次执行一行）';
+
+CREATE TABLE IF NOT EXISTS execution_step (
+    id               BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    trace_id         VARCHAR(64)  NOT NULL COMMENT '执行链路ID',
+    step_index       INT          NOT NULL COMMENT '步骤下标，从 0 开始',
+    step_id          VARCHAR(64)  DEFAULT NULL COMMENT 'PlanStep ID',
+    name             VARCHAR(200) DEFAULT NULL COMMENT '步骤名称',
+    action           VARCHAR(64)  DEFAULT NULL COMMENT '能力标识',
+    tool_name        VARCHAR(128) DEFAULT NULL COMMENT '实际执行的工具',
+    selection_reason VARCHAR(512) DEFAULT NULL COMMENT '为什么选这个工具',
+    selection_source VARCHAR(32)  DEFAULT NULL COMMENT 'single / rule / llm / fallback',
+    input_json       MEDIUMTEXT   COMMENT '工具入参 JSON（截断 8KB）',
+    output_json      MEDIUMTEXT   COMMENT '工具出参 JSON（截断 8KB）',
+    success          TINYINT      NOT NULL DEFAULT 0 COMMENT '是否成功',
+    error_message    TEXT         COMMENT '失败原因',
+    duration_ms      BIGINT       DEFAULT 0 COMMENT '耗时（毫秒）',
+    reflection       VARCHAR(512) DEFAULT NULL COMMENT 'M3 预留：反思结论',
+    retry_count      INT          DEFAULT 0 COMMENT 'M3 预留：该步重试次数',
+    create_time      DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    INDEX idx_trace_step (trace_id, step_index)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='执行步骤轨迹（一个步骤一行）';

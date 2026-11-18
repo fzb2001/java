@@ -12,7 +12,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 @MapperScan({
         "com.example.miniaagent.agent.infrastructure.mapper",
-        "com.example.miniaagent.memory.infrastructure.mapper"
+        "com.example.miniaagent.memory.infrastructure.mapper",
+        "com.example.miniaagent.trace.infrastructure.mapper"
 })
 public class MiniAgentApplication {
 

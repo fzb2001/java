@@ -7,8 +7,9 @@ import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStepStatus;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.core.lifecycle.RuntimeLifecycle;
-import lombok.RequiredArgsConstructor;
+import com.example.miniaagent.trace.service.TraceService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -19,13 +20,39 @@ import org.springframework.stereotype.Component;
  * <p>
  * 执行流程：
  * Lifecycle.start() → Lifecycle.execute() → 按 result.success 走 Lifecycle.finish() / Lifecycle.failed()
+ * <p>
+ * 收口职责：执行结束后统一回填 LLM 统计并落库执行轨迹。放在这里而不是 Pipeline 节点，
+ * 是因为 modelName / tokenUsage 要等 Pipeline 跑完才由本类回填，节点落库会写入空统计。
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class DefaultAgentRuntime implements AgentRuntime {
 
     private final RuntimeLifecycle lifecycle;
+    private final TraceService traceService;
+
+    /**
+     * 生产用构造器：轨迹落库开启
+     *
+     * @param lifecycle    生命周期
+     * @param traceService 轨迹服务
+     */
+    @Autowired
+    public DefaultAgentRuntime(RuntimeLifecycle lifecycle, TraceService traceService) {
+        this.lifecycle = lifecycle;
+        this.traceService = traceService;
+    }
+
+    /**
+     * 测试用构造器：不落库
+     * <p>
+     * 单测不启动数据库，也不想为每个用例准备 TraceService 替身。
+     *
+     * @param lifecycle 生命周期
+     */
+    public DefaultAgentRuntime(RuntimeLifecycle lifecycle) {
+        this(lifecycle, null);
+    }
 
     @Override
     public RuntimeResult execute(Agent agent, AgentContext context) {
@@ -60,6 +87,10 @@ public class DefaultAgentRuntime implements AgentRuntime {
         result.setDuration(result.getEndTime() - result.getStartTime());
         backfillLlmStats(result, context);
 
+        // 在 stats 回填之后再落库，否则 modelName / token 会是空值。
+        // 同时兜住「规划阶段就抛异常」的早退路径：那时没有经过 Pipeline 节点。
+        persistTraceQuietly(context, result);
+
         log.info("========== Runtime 执行结束 ==========");
         log.info("Duration: {}ms", result.getDuration());
 
@@ -90,5 +121,25 @@ public class DefaultAgentRuntime implements AgentRuntime {
         return (int) plan.getSteps().stream()
                 .filter(step -> step.getStatus() == PlanStepStatus.SUCCESS)
                 .count();
+    }
+
+    /**
+     * 轨迹落库兜底
+     * <p>
+     * 轨迹是观测能力，落库失败绝不能影响已经成功的请求：只记 warn。
+     * traceId 为空（单测直接构造 Context）时由 TraceService 自行跳过。
+     *
+     * @param context 执行上下文
+     * @param result  执行结果
+     */
+    private void persistTraceQuietly(AgentContext context, RuntimeResult result) {
+        if (traceService == null) {
+            return;
+        }
+        try {
+            traceService.persist(context, result);
+        } catch (Exception e) {
+            log.warn("轨迹落库失败，已忽略: traceId={}", context.getTraceId(), e);
+        }
     }
 }

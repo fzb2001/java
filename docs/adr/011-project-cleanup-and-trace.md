@@ -65,8 +65,10 @@ execution_step    一行 = 一个步骤（step_index, action, tool, selection_re
 否掉"整条轨迹存一个 JSON 列"：查询要按步骤排序过滤，Reflection 要按步骤回写结论，
 JSON 会让这些操作退化成应用层解析；也否掉"每个事件一行"的纯事件溯源，学习项目不需要那个复杂度。
 
-落库点：`TracePersistNode`（`@Order(5)`）负责正常路径；`DefaultAgentRuntime` 在规划阶段
-就抛异常时兜底写一条 `step_count = 0` 的轨迹——否则"最需要排查的那类失败"恰好没有轨迹。
+落库点：`DefaultAgentRuntime` 收口（在 `backfillLlmStats` 之后）。原本计划用 `@Order(5)` 的
+`TracePersistNode`，实现时否掉了：`modelName` / `tokenUsage` 是 Pipeline 跑完后才由 Runtime
+回填的，节点落库会永远写入 null 统计。Runtime 收口同时覆盖「规划阶段就抛异常」的早退路径
+（写一条 `step_count = 0` 的轨迹），并且 `TraceService` 以 traceId 幂等，正常路径与兜底可以都调用。
 
 ## 后果
 
