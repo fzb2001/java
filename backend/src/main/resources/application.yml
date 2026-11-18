@@ -6,13 +6,6 @@ spring:
   profiles:
     default: dev
 
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD:}
-      timeout: 10000ms
-
   # 时间字段统一序列化为 ISO-8601 字符串（前端 types 声明为 string）
   jackson:
     serialization:
@@ -37,7 +30,7 @@ springdoc:
     path: /swagger-ui.html
 
 # LLM 配置（OpenAI 兼容协议）
-# 未启用或未配置 base-url 时，LlmPlanner 自动回退规则 Planner，系统行为与未接入 LLM 一致。
+# 规划强依赖 LLM：未启用或未配置 base-url 时规划直接失败（规则 Planner 已移除，没有兜底）。
 # API Key 不要写进仓库，使用环境变量 LLM_API_KEY 注入。
 app:
   llm:

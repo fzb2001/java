@@ -5,7 +5,6 @@ import com.example.miniaagent.planner.support.TestPlans;
 import com.example.miniaagent.planner.node.PlannerNode;
 import com.example.miniaagent.runtime.core.DefaultAgentRuntime;
 import com.example.miniaagent.runtime.core.lifecycle.DefaultRuntimeLifecycle;
-import com.example.miniaagent.runtime.executor.AgentExecutor;
 import com.example.miniaagent.runtime.pipeline.DefaultPipeline;
 import com.example.miniaagent.runtime.pipeline.node.ExecutorNode;
 import com.example.miniaagent.tool.DefaultToolRegistry;
@@ -29,7 +28,7 @@ public class RealRuntimeFixture {
         // ExecutorNode 只通过该 Pipeline 调用 executePlan()（不遍历节点），
         // 因此这里的节点列表为空不影响真实链路
         DefaultPipeline planExecutor = new DefaultPipeline(List.of(), emptyRegistry, toolSelector, eventBus);
-        ExecutorNode executorNode = new ExecutorNode(new AgentExecutor(), planExecutor);
+        ExecutorNode executorNode = new ExecutorNode(planExecutor);
         PlannerNode plannerNode = new PlannerNode(TestPlans.planner(TestPlans.threeStep()));
 
         DefaultPipeline pipeline = new DefaultPipeline(

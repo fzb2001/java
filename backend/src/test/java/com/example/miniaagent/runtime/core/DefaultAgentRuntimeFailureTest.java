@@ -10,7 +10,6 @@ import com.example.miniaagent.planner.node.PlannerNode;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.core.lifecycle.DefaultRuntimeLifecycle;
 import com.example.miniaagent.runtime.core.lifecycle.LifecycleStage;
-import com.example.miniaagent.runtime.executor.AgentExecutor;
 import com.example.miniaagent.runtime.pipeline.DefaultPipeline;
 import com.example.miniaagent.runtime.pipeline.node.ExecutorNode;
 import com.example.miniaagent.tool.DefaultToolRegistry;
@@ -100,7 +99,7 @@ class DefaultAgentRuntimeFailureTest {
 
         // ExecutorNode 仅通过该 Pipeline 调用 executePlan()，节点列表为空不影响链路
         DefaultPipeline planExecutor = new DefaultPipeline(List.of(), registry, toolSelector, eventBus);
-        ExecutorNode executorNode = new ExecutorNode(new AgentExecutor(), planExecutor);
+        ExecutorNode executorNode = new ExecutorNode(planExecutor);
         PlannerNode plannerNode = new PlannerNode(TestPlans.planner(TestPlans.threeStep()));
 
         DefaultPipeline pipeline = new DefaultPipeline(

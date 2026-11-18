@@ -1,15 +1,12 @@
+-- 建表脚本（手工执行一次）
+-- mysql -uroot -p < backend/src/main/resources/db/schema.sql
+--
+-- 不交给 spring.sql.init 自动执行：脚本包含 CREATE DATABASE / USE，
+-- 需要先于数据源连接生效，由 Spring 初始化反而容易踩「库还不存在」的坑。
+
 CREATE DATABASE IF NOT EXISTS mini_agent DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 USE mini_agent;
-
-CREATE TABLE IF NOT EXISTS system_user (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
-    username VARCHAR(50) NOT NULL COMMENT '用户名',
-    nickname VARCHAR(50) DEFAULT NULL COMMENT '昵称',
-    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    INDEX idx_username (username)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统用户表';
 
 CREATE TABLE IF NOT EXISTS agent (
     id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',

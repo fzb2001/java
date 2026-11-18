@@ -1,13 +1,15 @@
 package com.example.miniaagent.llm;
 
+import jakarta.annotation.PostConstruct;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.StringUtils;
 
 /**
  * LLM 配置
  * <p>
  * 通过 {@code app.llm.*} 配置，敏感信息（api-key）只从环境变量读取，不入库。
- * 未启用或未配置 base-url 时，LlmPlanner 自动回退规则 Planner，系统行为与未接入 LLM 时一致。
+ * 未启用或未配置 base-url 时，规划会直接失败（规则 Planner 已移除，没有兜底）。
  */
 @Data
 @ConfigurationProperties(prefix = "app.llm")
@@ -118,4 +120,19 @@ public class LlmProperties {
      * 一条报告可能几百字，10 条历史足以把小模型的上下文挤满并拖慢推理。
      */
     private int historyMaxChars = 1200;
+
+    /**
+     * 启用 LLM 时必须给出可用端点
+     * <p>
+     * 规则 Planner 已移除、没有兜底，缺 base-url 时每次执行都会失败。
+     * 与其等第一次请求才报错，不如启动时直接拒绝启动，并指出缺哪个环境变量。
+     */
+    @PostConstruct
+    void validate() {
+        if (enabled && !StringUtils.hasText(baseUrl)) {
+            throw new IllegalStateException(
+                    "app.llm.enabled=true 但 base-url 为空：请设置环境变量 LLM_BASE_URL，"
+                            + "或显式设置 LLM_ENABLED=false 关闭 LLM（关闭后规划会直接失败）");
+        }
+    }
 }

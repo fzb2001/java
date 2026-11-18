@@ -32,7 +32,7 @@ public class LlmConfig {
         requestFactory.setReadTimeout(properties.getTimeoutMs());
 
         // base-url 为空时给一个不可达占位地址，避免 RestClient 构建失败；
-        // 运行期 isAvailable() 会拦截该情况并回退规则 Planner。
+        // 运行期 isAvailable() 会拦截该情况并直接失败（规则 Planner 已移除，没有兜底）。
         String baseUrl = StringUtils.hasText(properties.getBaseUrl())
                 ? properties.getBaseUrl()
                 : "http://localhost:1";

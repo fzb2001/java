@@ -1,6 +1,7 @@
 /**
  * Reflection（反思）模块
  * <p>
- * 预留模块，用于实现 Agent 的反思和自我改进能力。
+ * V2 · M3：某一步执行失败后，由 LLM 判断「重试 / 换工具 / 放弃」，最多重试一次。
+ * 里程碑与验收标准见 docs/PRD.md，本模块尚未实现。
  */
 package com.example.miniaagent.reflection;

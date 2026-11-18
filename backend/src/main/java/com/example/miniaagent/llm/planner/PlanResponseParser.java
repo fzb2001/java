@@ -34,9 +34,9 @@ import java.util.UUID;
  * <p>
  * <b>为什么校验参数名</b>：Tool 执行时按参数名取值（如 QUERY_METRIC 读 serverId），
  * 模型若臆造参数名（如"CPU使用率"），工具只会拿到 null，计划能跑通但结果是错的。
- * 这类"静默错误"比直接失败更难排查，因此在解析层直接拒绝并回退规则 Planner。
+ * 这类"静默错误"比直接失败更难排查，因此在解析层直接拒绝，交由 LlmPlanner 带错误反馈重试。
  * <p>
- * 任何不满足契约的情况都抛出异常，由 LlmPlanner 决定是否回退。
+ * 任何不满足契约的情况都抛出异常，由 LlmPlanner 决定是否带错误反馈重试。
  */
 @Component
 @RequiredArgsConstructor
@@ -68,7 +68,7 @@ public class PlanResponseParser {
             throw new IllegalArgumentException("计划 JSON 解析失败: " + e.getMessage(), e);
         }
 
-        // 缺字段或 null：模型没按契约回答，交给 LlmPlanner 回退规则计划（宁多查一次）
+        // 缺字段或 null：模型没按契约回答，抛出后由 LlmPlanner 带错误反馈重试（宁多查一次）
         if (draft.getSteps() == null) {
             throw new IllegalArgumentException("计划缺少 steps 字段");
         }

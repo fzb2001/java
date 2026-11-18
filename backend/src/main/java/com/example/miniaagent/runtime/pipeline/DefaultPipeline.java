@@ -2,7 +2,6 @@ package com.example.miniaagent.runtime.pipeline;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
-import com.example.miniaagent.event.DefaultEventBus;
 import com.example.miniaagent.event.EventBus;
 import com.example.miniaagent.event.ExecutionPlanCompletedEvent;
 import com.example.miniaagent.event.PlanStepCompletedEvent;

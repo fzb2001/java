@@ -1,6 +1,7 @@
 /**
  * Memory（记忆）模块
  * <p>
- * 预留模块，用于实现 Agent 的记忆系统，包括短期记忆和长期记忆。
+ * 会话与消息的持久化、最近 N 轮窗口的加载与落库节点（MemoryLoadNode / MemoryPersistNode），
+ * 以及历史消息查询接口。窗口只截断、不摘要。
  */
 package com.example.miniaagent.memory;

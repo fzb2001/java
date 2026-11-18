@@ -1,6 +1,6 @@
 # 开发环境配置
-# 说明：数据库/Redis 默认值仅供本地开发使用，可按需用环境变量覆盖：
-#   MYSQL_URL / MYSQL_USERNAME / MYSQL_PASSWORD / REDIS_HOST / REDIS_PORT / REDIS_PASSWORD
+# 说明：数据库默认值仅供本地开发使用，可按需用环境变量覆盖：
+#   MYSQL_URL / MYSQL_USERNAME / MYSQL_PASSWORD
 #   LLM_ENABLED / LLM_BASE_URL / LLM_API_KEY / LLM_MODEL / LLM_TIMEOUT_MS
 spring:
   datasource:

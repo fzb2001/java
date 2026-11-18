@@ -37,7 +37,7 @@ POST /api/runtime/stream
 ### 1. 准备数据库
 
 ```bash
-mysql -uroot -p < backend/src/main/resources/schema.sql
+mysql -uroot -p < backend/src/main/resources/db/schema.sql
 ```
 
 `schema.sql` 不会随应用启动自动执行（脚本内含 `CREATE DATABASE`，交给手工初始化更可控）。

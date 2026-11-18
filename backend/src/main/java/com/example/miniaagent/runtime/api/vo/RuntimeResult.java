@@ -63,22 +63,22 @@ public class RuntimeResult {
     private String errorMessage;
 
     /**
-     * 追踪 ID（预留，后续扩展）
+     * 追踪 ID（每次执行生成，用于串联轨迹与日志）
      */
     private String traceId;
 
     /**
-     * Token 使用量（预留，后续扩展）
+     * Token 使用量（规划 + 作答合计，由 LLM 客户端回填）
      */
     private Long tokenUsage;
 
     /**
-     * 工具调用次数（预留，后续扩展）
+     * 工具调用次数（按成功执行的步骤数统计）
      */
     private Integer toolCalls;
 
     /**
-     * 模型名称（预留，后续扩展）
+     * 模型名称（来自 LLM 配置或端点返回值）
      */
     private String modelName;
 

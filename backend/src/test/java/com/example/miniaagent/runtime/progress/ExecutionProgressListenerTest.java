@@ -10,7 +10,6 @@ import com.example.miniaagent.planner.node.PlannerNode;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.pipeline.DefaultPipeline;
 import com.example.miniaagent.runtime.pipeline.node.ExecutorNode;
-import com.example.miniaagent.runtime.executor.AgentExecutor;
 import com.example.miniaagent.tool.DefaultToolRegistry;
 import com.example.miniaagent.tool.RuleToolSelector;
 import com.example.miniaagent.tool.demo.AnalyzeMetricTool;
@@ -108,7 +107,7 @@ class ExecutionProgressListenerTest {
         RuleToolSelector selector = new RuleToolSelector();
         DefaultEventBus eventBus = new DefaultEventBus();
         DefaultPipeline planExecutor = new DefaultPipeline(List.of(), registry, selector, eventBus);
-        ExecutorNode executorNode = new ExecutorNode(new AgentExecutor(), planExecutor);
+        ExecutorNode executorNode = new ExecutorNode(planExecutor);
         PlannerNode plannerNode = new PlannerNode(TestPlans.planner(TestPlans.threeStep()));
         return new DefaultPipeline(List.of(plannerNode, executorNode), registry, selector, eventBus);
     }
