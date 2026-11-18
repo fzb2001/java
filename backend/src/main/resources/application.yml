@@ -36,8 +36,8 @@ app:
   llm:
     enabled: ${LLM_ENABLED:false}
     base-url: ${LLM_BASE_URL:}
-    # 优先 LLM_API_KEY，其次兼容团队环境变量 DISW_API_KEY
-    api-key: ${LLM_API_KEY:${DISW_API_KEY:}}
+    # 优先 LLM_API_KEY，其次智谱 ZLP_API_KEY，最后兼容团队环境变量 DISW_API_KEY
+    api-key: ${LLM_API_KEY:${ZLP_API_KEY:${DISW_API_KEY:}}}
     model: ${LLM_MODEL:deepseek-flash}
     temperature: 0.2
     # 规划温度固定 0：规划是分类判断，采样随机性会让「要不要工具」抖动
@@ -60,7 +60,8 @@ app:
     # 是否允许模型先思考再回答（仅推理型端点有意义，如智谱 GLM-4.x）
     # 关闭时显式发送 thinking.type=disabled；开启时不发该字段，对不支持的端点零影响
     # 规划是分类判断，不需要长链推理；glm-4.7 开思考会把 token 预算耗尽在 reasoning 上，content 为空
-    thinking-enabled: ${LLM_THINKING_ENABLED:true}
+    # 因此默认关闭，需要长链推理时再显式打开
+    thinking-enabled: ${LLM_THINKING_ENABLED:false}
     # 是否启用作答节点（关闭后 data 仍是最后一步工具输出）
     answer-enabled: ${LLM_ANSWER_ENABLED:true}
     # 拼进提示词的历史对话字符预算（超出丢弃最旧；<=0 表示不带历史）

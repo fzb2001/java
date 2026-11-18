@@ -19,11 +19,14 @@ app:
     # 生产默认启用：规则 Planner 已移除，关闭后规划与作答都会失败。
     # base-url 留空会由 LlmProperties#validate 在启动时直接拒绝启动。
     enabled: ${LLM_ENABLED:true}
+    # 必填，例如 https://open.bigmodel.cn/api/paas/v4 （不要带结尾斜杠）
     base-url: ${LLM_BASE_URL:}
-    api-key: ${LLM_API_KEY:${DISW_API_KEY:}}
-    model: ${LLM_MODEL:deepseek-flash}
+    api-key: ${LLM_API_KEY:${ZLP_API_KEY:${DISW_API_KEY:}}}
+    model: ${LLM_MODEL:glm-4.7}
     # 生产端点通常比本地 Ollama 快，超时收紧到 60s
     timeout-ms: ${LLM_TIMEOUT_MS:60000}
+    # glm-4.7 开思考会耗尽 token 预算导致 content 为空，生产默认关闭
+    thinking-enabled: ${LLM_THINKING_ENABLED:false}
 
 logging:
   level:

@@ -54,14 +54,24 @@ mvn spring-boot:run          # 默认 dev profile，端口 8080
 
 ### 3. 配置 LLM
 
-后端没有规则兜底，**LLM 不可用时规划会直接失败**。开发环境默认走本机 Ollama：
+后端没有规则兜底，**LLM 不可用时规划会直接失败**。开发环境默认走智谱开放平台（GLM-4.7）：
+
+```bash
+export ZLP_API_KEY=<你的密钥>      # 也可用 LLM_API_KEY 覆盖
+```
+
+`app.llm` 的默认值在 `application-dev.yml`：`base-url=https://open.bigmodel.cn/api/paas/v4`、
+`model=glm-4.7`、`thinking-enabled=false`。最后一项不能改成 true——glm-4.7 开思考会把
+token 预算耗在 reasoning 上，返回的 content 为空。
+
+切回本机 Ollama：
 
 ```bash
 export LLM_BASE_URL=http://localhost:11434/v1
 export LLM_MODEL=qwen2.5-coder:1.5b
 ```
 
-改用远程 OpenAI 兼容端点时，额外设置 `LLM_API_KEY`。生产 profile 强制要求显式配置，缺失会在启动时失败。
+生产 profile 强制要求显式给出 `LLM_BASE_URL` 与密钥，缺失会在启动时失败。
 
 ### 4. 启动前端
 
