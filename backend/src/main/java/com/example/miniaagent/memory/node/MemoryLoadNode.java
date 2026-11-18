@@ -33,8 +33,8 @@ import java.util.regex.Pattern;
  * 只读取，不写入数据库；conversationId 为空时直接跳过，
  * 保证不带会话的调用（如测试、内部任务）行为与改造前一致。
  * <p>
- * 符合 AP-007: 一个 Node 只负责一种能力
- * 符合 AP-008: Node 之间禁止直接调用，只通过 AgentContext 共享数据
+ * 符合 AP-019: AgentContext 不是长期存储（本节点只读会话，不写库）
+ * 符合 AP-012: Context 负责数据共享（节点之间只通过 AgentContext 交换数据）
  */
 @Slf4j
 @Component

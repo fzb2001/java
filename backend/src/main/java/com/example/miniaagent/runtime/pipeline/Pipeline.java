@@ -25,10 +25,9 @@ import java.util.List;
  * - 业务判断（属于 Action）
  * <p>
  * 符合 AP-011: Pipeline 负责执行编排
- * 符合 ADR-001: Pipeline 作为独立执行层
- * 符合 ADR-002: Pipeline 输入必须是 ExecutionPlan
- * 符合 ADR-003: Pipeline 不拥有状态
- * 符合 ADR-005: Pipeline 不直接绑定 Tool
+ * 符合 AP-007: Pipeline 不拥有状态（状态在 AgentContext 与 ExecutionPlan）
+ * 符合 AP-016: ExecutionPlan 不绑定 Tool
+ * 符合 ADR-002: Pipeline 执行模型（输入是 ExecutionPlan 或节点链）
  */
 public interface Pipeline {
 

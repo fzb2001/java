@@ -14,8 +14,8 @@ import java.util.Map;
  * PlanStep 描述需要完成的任务，以及如何获取输入、如何保存输出。
  * 具体如何完成，由 Runtime 决定。
  * <p>
- * 符合 AP-018: PlanStep 表示最小执行单元
- * 符合 AP-033: Action 与 Tool 分离
+ * 符合 AP-013: PlanStep 是最小执行单位
+ * 符合 AP-014: Action 负责能力抽象
  */
 @Data
 public class PlanStep {

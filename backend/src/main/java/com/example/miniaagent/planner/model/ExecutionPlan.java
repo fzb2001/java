@@ -23,10 +23,9 @@ import java.util.List;
  * <p>
  * 不负责任务执行、不负责具体执行方式、不负责生命周期管理。
  * <p>
- * 符合 AP-013: Planner 永远返回 ExecutionPlan
- * 符合 AP-017: ExecutionPlan 不负责执行
- * 符合 AP-033: ExecutionPlan Creator ≠ Owner
- * 符合 AP-034: Plan 与 State 概念分离
+ * 符合 AP-009: Planner 负责规划，不负责执行
+ * 符合 AP-011: Pipeline 负责执行编排
+ * 符合 AP-027: Creator 与 Owner 分离
  */
 @Data
 public class ExecutionPlan {

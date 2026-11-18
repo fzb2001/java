@@ -48,7 +48,7 @@ import java.util.StringJoiner;
  *   <li><b>失败绝不阻断主流程</b>：作答失败不抛异常、不把执行判成失败</li>
  * </ul>
  * <p>
- * 符合 AP-007: Node 之间只通过 AgentContext 共享数据
+ * 符合 AP-012: Context 负责数据共享，节点之间只通过 AgentContext 交换数据
  */
 @Slf4j
 @Component

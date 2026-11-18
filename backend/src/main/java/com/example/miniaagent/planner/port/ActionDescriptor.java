@@ -9,7 +9,7 @@ import java.util.Map;
  * 可执行能力描述
  * <p>
  * Planner 只通过本对象了解"系统能做什么"，不接触 Tool 实例，
- * 从而保持 ADR-004（Planner 不依赖 Tool）的边界。
+ * 从而保持「Planner 不接触 Tool 实例」的边界（见 docs/design/planner.md）。
  * <p>
  * 除能力说明外，还携带该能力的参数契约（由 Tool 元数据汇总而来）：
  * LLM 规划时据此生成合法的 inputMapping，解析阶段据此校验参数名与取值形态，

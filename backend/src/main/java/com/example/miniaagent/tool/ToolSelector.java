@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * Tool 选择器（决策层）
  * <p>
- * 对应文档中"LLM 负责动态选择"的角色（ADR-003 / ADR-004）：
+ * 对应文档中"LLM 负责动态选择"的角色（见 docs/design/tool.md）：
  * 在 Tool Registry 提供的候选 Metadata 中，选择 Capability 与 Tool。
  * <p>
  * 职责边界：

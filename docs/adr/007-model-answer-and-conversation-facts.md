@@ -67,7 +67,7 @@ prompt 里写明：用户要「报告 / 巡检 / 体检」时从分隔线开始�
 
 | 方案 | 否掉的原因 |
 |---|---|
-| 在 `PlanResponseParser` 校验 `$` 引用必须指向本计划内的 outputKey | 校验通过不了会回退 `DefaultPlanner`，而规则 Planner 同样写 `$.serverId`，结果依旧是 server-001；只能留日志，治标不治本 |
+| 在 `PlanResponseParser` 校验 `$` 引用必须指向本计划内的 outputKey | 跨轮场景下 `$.serverId` 是合理写法（由 MemoryLoadNode 注入会话事实），一刀切拒绝会把正常用法也判失败；因此只留日志、不拒绝 |
 | 让 `QueryMetricTool` 在 serverId 为 null 时抛错 | 用户本来就可以不指定服务器（用默认值），会把正常场景也误伤 |
 | 把作答做成 `ANSWER` 工具由 Planner 规划 | Tool 只拿得到 `inputMapping` 的数据，拿不到会话历史；要么破 ADR-004 的边界，要么把历史塞进 RuntimeData 污染数据层 |
 | 只改提示词，要求模型写死字面量 | 实测 1.5B 模型不遵守；换更大模型也只是概率提升，不能作为正确性保证 |

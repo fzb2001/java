@@ -15,7 +15,7 @@ import com.example.miniaagent.planner.model.PlanStep;
  *   <li>ThreadLocal 在线程池复用下必须 finally 清理，漏清理会把上一个请求的 sink 泄漏给下一个请求</li>
  *   <li>EventBus 需要「订阅 → 执行 → 反订阅」，忘记反订阅会把 emitter 永久挂在全局订阅表里；且
  *       作答增量每秒几十条，属于 token 管道而非领域事件，不适合走事件总线</li>
- *   <li>AgentContext 的生命周期与单次请求严格一致，天然线程隔离，不需要清理（AP-010）</li>
+ *   <li>AgentContext 的生命周期与单次请求严格一致，天然线程隔离，不需要清理（AP-007：AgentContext 是运行状态空间）</li>
  * </ul>
  * <p>
  * 实现约定：所有方法都不得抛异常。调用方（Pipeline / 节点）会做一次兜底 try-catch，

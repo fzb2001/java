@@ -26,7 +26,7 @@ Memory 是 Agent Runtime 的**会话记忆层**。
 | 做什么 | 不做什么 |
 |---|---|
 | 存会话与消息（事实） | 存"记忆"（记忆是读取策略，不是实体） |
-| 按条数 + 字符预算组装历史 | 摘要压缩（需要额外 LLM 调用，见 ADR-005） |
+| 按条数 + 字符预算组装历史 | 摘要压缩（需要额外 LLM 调用，M1 明确不做） |
 | 把历史放进 `AgentContext` | 让 Planner 直接依赖 Memory 模块 |
 | 提供消息查询接口 | 用户体系 / 权限 / 多租户隔离 |
 
@@ -76,14 +76,14 @@ KEY idx_trace (trace_id)                -- 从消息反查执行轨迹
 ```
 
 * **按 `id` 排序而不是 `create_time`**：`DATETIME` 只精确到秒，同秒多条顺序不稳定
-* **不建外键**：与现有 `agent` / `system_user` 风格一致，由应用层保证
+* **不建外键**：与现有 `agent` 表风格一致，由应用层保证
 * **不加唯一约束**：同一会话允许重复内容（用户可能重复提问）
 
 ---
 
 # 4. 执行流程
 
-Memory 通过两个 Pipeline 节点接入，而不是塞进 Controller（ADR-003）。
+Memory 通过两个 Pipeline 节点接入，而不是塞进 Controller（用 Pipeline 节点接入）。
 
 ```text
 RuntimeController
@@ -92,13 +92,13 @@ RuntimeController
        │                                 并把会话事实 serverId 写入 RuntimeData
        ├─ PlannerNode      @Order(1)   ← Planner 组装提示词时读取历史
        ├─ ExecutorNode     @Order(2)   ← 执行计划
-       ├─ ResponderNode    @Order(3)   ← 模型作答（ADR-007）
+       ├─ ResponderNode    @Order(3)   ← 模型作答（全局 ADR-007）
        └─ MemoryPersistNode @Order(4)  ← 写：落 user 消息 + assistant 结论
 ```
 
 > 事实携带：`RuntimeData` 是执行级的，上一轮的结果不会自动带过来，而模型习惯写
 > `"serverId":"$.serverId"`。`MemoryLoadNode` 会优先从本轮输入、其次从历史里提取
-> `server-\w+` 放进 `RuntimeData.serverId`，避免追问时静默退回默认服务器（ADR-007）。
+> `server-\w+` 放进 `RuntimeData.serverId`，避免追问时静默退回默认服务器（全局 ADR-007）。
 
 **为什么用节点而不是 Controller**
 
@@ -136,7 +136,7 @@ RuntimeController
 用户请求: 那它的磁盘呢
 ```
 
-三个取舍（详见 ADR-006）：
+三个取舍：
 
 1. **作为文本段落，不伪装成 `assistant` 消息**：历史里是散文式回答，放进消息列表会让小模型模仿它，破坏"只输出 JSON"
 2. **单条压成一行并截断 200 字**：换行与缩进对规划没有价值
@@ -200,13 +200,7 @@ M1（当前）  消息落库 + 窗口 + 历史注入 + 查询接口
 | 项 | 说明 |
 |---|---|
 | AP-006 / AP-036 | Conversation Context 与 Runtime Context 分离 |
-| AP-007 | 一个 Node 只负责一种能力 |
-| AP-008 | Node 之间禁止直接调用，只通过 AgentContext 共享 |
-| ADR-001（本模块） | 历史存表，不建"记忆表" |
-| ADR-002（本模块） | 会话懒创建 + 前端 UUID |
-| ADR-003（本模块） | 用 Pipeline 节点接入，而非 Controller |
-| ADR-004（本模块） | 历史放 AgentContext，Planner 只读 Context |
-| ADR-005（本模块） | 窗口只截断、不摘要 |
-| ADR-006（本模块） | 历史以文本段落注入，不伪装成 assistant 消息 |
-| ADR-007（本模块） | 消息查询与窗口加载分离 |
+| AP-007 | AgentContext 是运行状态空间 |
+| AP-012 | Context 负责数据共享，节点之间只通过 AgentContext 交换 |
+| 模块级决策（已归档） | 历史存表、会话懒创建、节点接入、窗口只截断不摘要等 7 条，见 `docs/archive/module-adr/memory-adr.md` |
 | 全局 ADR-006 | 规划带参数契约、解析阶段校验 inputMapping |

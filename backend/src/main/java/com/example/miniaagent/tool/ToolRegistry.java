@@ -9,17 +9,17 @@ import java.util.List;
 /**
  * Tool Registry（工具注册中心）接口
  * <p>
- * Agent Runtime 的能力管理中心（ADR-001）。
+ * Agent Runtime 的能力管理中心（见 docs/design/tool.md）。
  * 一级管理 Capability，Capability 内部管理 Tool。
  * <p>
- * 职责边界（ADR-009）：
+ * 职责边界（见 docs/design/tool.md）：
  * <pre>
  * 负责：✓ Capability 管理  ✓ Tool 管理  ✓ Metadata 管理
  *       ✓ 能力匹配        ✓ Tool 定位   ✓ Tool 注册
  * 不负责：✗ Planner  ✗ Pipeline  ✗ LLM 决策  ✗ 业务判断  ✗ Tool 执行
  * </pre>
  * 决策（Capability / Tool 选择）由 ToolSelector（V1 规则 / 未来 LLM）完成，
- * 本接口只提供候选 Metadata 与按 ID 定位 Tool 实例（ADR-004 / ADR-005）。
+ * 本接口只提供候选 Metadata 与按 ID 定位 Tool 实例（ADR-005）。
  * <p>
  * 符合 AP-015: Tool 负责提供具体能力
  * 符合 AP-016: ExecutionPlan 不绑定 Tool
@@ -31,7 +31,7 @@ public interface ToolRegistry {
     /**
      * 注册一个 Capability（含其下所有 Tool）
      * <p>
-     * V1 采用开发人员手工注册（ADR-006），接口抽象为 Tool Registration，为未来自动发现 / MCP 保留扩展（ADR-007）。
+     * 当前采用开发人员手工注册，接口保持为 Tool Registration，便于后续替换注册来源。
      *
      * @param capability 能力域（含 metadata 与 tools）
      */

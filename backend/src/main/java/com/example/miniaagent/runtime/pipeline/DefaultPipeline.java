@@ -46,7 +46,7 @@ import java.util.function.Consumer;
  * 4. 将结果存入 RuntimeData（使用 outputKey）
  * 5. 更新 Step 状态为 SUCCESS，推进 currentStep 索引
  * <p>
- * 符合 ADR-007: Pipeline V1 执行失败策略（Fail-Fast）
+ * 执行失败策略为 Fail-Fast，设计说明见 docs/design/pipeline.md
  */
 @Slf4j
 @Component
@@ -152,7 +152,7 @@ public class DefaultPipeline implements Pipeline {
                     // 3. 准备输入参数（从 RuntimeData 中按 inputMapping 提取）- 文档 §7
                     Map<String, Object> toolInput = prepareInput(currentStep, context);
 
-                    // 4. 两阶段解析 Tool 并执行（ADR-003：先选 Capability，再选 Tool）
+                    // 4. 两阶段解析 Tool 并执行（ADR-005：先选 Capability，再选 Tool）
                     String action = currentStep.getAction();
                     ResolvedTool resolved = resolveToolForStep(action, context);
                     if (resolved == null) {
@@ -306,7 +306,7 @@ public class DefaultPipeline implements Pipeline {
     }
 
     /**
-     * 两阶段解析 Tool（ADR-003 / ADR-004 / ADR-005）
+     * 两阶段解析 Tool（ADR-005）
      * <p>
      * 1. ToolRegistry.matchCapabilities(action) —— 能力匹配，得到候选 Capability Metadata
      * 2. ToolSelector.selectCapability —— 决策层选择 Capability

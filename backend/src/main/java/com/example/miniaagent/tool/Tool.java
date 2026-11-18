@@ -7,7 +7,7 @@ import java.util.Map;
 /**
  * Tool 接口
  * <p>
- * 表示一个可执行的具体工具能力，是 Capability（能力域）下的具体实现（ADR-001）。
+ * 表示一个可执行的具体工具能力，是 Capability（能力域）下的具体实现（见 docs/design/tool.md）。
  * Tool 提供实际执行能力，如 Database、HTTP、SNMP、MQTT、File 等。
  * <p>
  * Tool 与 Tool Metadata 分离（ADR-005）：

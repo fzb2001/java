@@ -27,7 +27,7 @@ import org.springframework.util.StringUtils;
  *   执行失败时记录失败原因，保证下一轮能看到“上一轮失败了”
  * - 无 conversationId 时跳过，行为与改造前一致
  * <p>
- * 符合 AP-007: 一个 Node 只负责一种能力
+ * 符合 AP-019: AgentContext 不是长期存储（会话历史必须落库，不能只留在 Context 里）
  * 符合 AP-037: ExecutionHistory 是系统记忆来源之一（本节点负责会话记忆）
  */
 @Slf4j

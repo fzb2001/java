@@ -913,7 +913,7 @@ ExecutorNode（执行 PlanStep）
 
 ↓
 
-Tool / AgentExecutor
+Tool（经 ToolRegistry 解析）
 
 ↓
 

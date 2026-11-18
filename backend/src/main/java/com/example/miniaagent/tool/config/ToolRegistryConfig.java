@@ -13,10 +13,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Tool Registry 注册配置（V1 开发人员手工注册，ADR-006）
+ * Tool Registry 注册配置（当前由开发人员手工注册，见 docs/design/tool.md）
  * <p>
  * 由开发人员在此定义 Capability、Tool 及其 Metadata，并注册到 Tool Registry。
- * 接口抽象为 Tool Registration，未来可扩展自动发现 / MCP（ADR-007）。
+ * 接口已抽象为 Tool Registration，未来若需要自动发现可另起实现。
  * <p>
  * 本配置注册"服务器指标分析"（metric-analysis）能力域，其下包含四个 Tool：
  * - QueryMetricTool（QUERY_METRIC）：基础版，CPU / 内存 / 磁盘

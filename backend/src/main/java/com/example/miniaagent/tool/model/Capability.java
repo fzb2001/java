@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * Capability（能力域）
  * <p>
- * Tool Registry 的一级管理对象（ADR-001）。
+ * Tool Registry 的一级管理对象（见 docs/design/tool.md）。
  * Capability 描述"系统具备什么类型的能力"，其下挂载多个实现同一能力的 Tool。
  * <p>
  * 结构：

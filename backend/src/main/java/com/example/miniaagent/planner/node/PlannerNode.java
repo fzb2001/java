@@ -17,9 +17,9 @@ import org.springframework.stereotype.Component;
  * Pipeline 中的规划器节点（@Order(1)，先于 ExecutorNode 执行），负责调用 Planner 生成执行计划。
  * Planner 只负责生成 ExecutionPlan，不负责执行。
  * <p>
- * 符合 AP-013: Planner 永远返回 ExecutionPlan
- * 符合 AP-014: Planner 不调用 Tool
- * 符合 AP-015: Planner 不依赖 LLM
+ * 符合 AP-009: Planner 负责规划，不负责执行（因此不调用 Tool）
+ * 符合 AP-021: Tool 调用必须经过管理层
+ * 符合 AP-020: LLM 不是系统核心控制器（LlmPlanner 只产出计划，执行仍由 Pipeline 控制）
  */
 @Slf4j
 @Component

@@ -29,7 +29,7 @@ import java.util.Map;
  * <p>
  * 设计要点：
  * - <b>唯一实现</b>：规则 Planner 已移除（ADR-010），模型不可用时明确失败，不做静默降级
- * - 只让模型输出 action 标识，不暴露 Tool 实例（ADR-004）
+ * - 只让模型输出 action 标识，不暴露 Tool 实例（AP-016，见 docs/design/planner.md）
  * - 提示词携带 action 的参数契约，并在解析阶段校验 inputMapping（ADR-006）
  * - 注入 {@link AgentContext#getConversationHistory()}（由 MemoryLoadNode 加载），
  *   让模型理解"那它呢""再查一次"这类省略与指代

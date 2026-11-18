@@ -48,7 +48,7 @@ class DefaultPipelinePlanModeTest {
 
     @BeforeEach
     void setUp() {
-        // 手工注册"服务器指标分析"能力域（ADR-006 开发人员注册）
+        // 手工注册"服务器指标分析"能力域（开发人员注册）
         DefaultToolRegistry toolRegistry = new DefaultToolRegistry();
         Capability metricAnalysis = new Capability();
         metricAnalysis.setMetadata(CapabilityMetadata.builder()

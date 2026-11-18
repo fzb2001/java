@@ -33,7 +33,7 @@ import java.util.Map;
  * <p>
  * 符合 AP-007: AgentContext 是运行状态空间
  * 符合 AP-008: 一个 AgentContext 对应一个 ExecutionPlan
- * 符合 AP-010: AgentContext 是唯一共享上下文
+ * 符合 AP-012: Context 负责数据共享，Event 负责状态通知
  * 符合 AP-019: AgentContext 不是长期存储
  */
 @Data

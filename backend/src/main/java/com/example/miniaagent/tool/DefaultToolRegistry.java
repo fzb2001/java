@@ -14,13 +14,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Tool Registry 默认实现
  * <p>
- * 以 Capability 为一级管理对象（ADR-001）：
+ * 以 Capability 为一级管理对象（见 docs/design/tool.md）：
  * Map&lt;capabilityId, Capability&gt;，Capability 内部持有 Tool 集合。
  * <p>
- * 注册采用显式 {@link #registerCapability(Capability)}（V1 开发人员手工注册，ADR-006），
- * 不做自动收集；接口抽象为 Tool Registration，为未来自动发现 / MCP 保留扩展（ADR-007）。
+ * 注册采用显式 {@link #registerCapability(Capability)}（开发人员手工注册），不做自动收集。
  * <p>
- * 本实现只负责管理、匹配、定位（ADR-009），不做选择决策。
+ * 本实现只负责管理、匹配、定位，不做选择决策（选择职责见 ADR-005）。
  */
 @Slf4j
 @Component

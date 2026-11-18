@@ -101,7 +101,7 @@ frontend/src/
 | [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
 | [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
 | [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-011 |
-| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory |
+| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool |
 | [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
 
 ## 已知限制

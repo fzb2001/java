@@ -32,7 +32,7 @@ import java.util.Map;
  * 导致「要不要查负载」这个决策被降级成工具选择器拿一句话去猜（ADR-010 已拆开）。
  * 因此这里保留告警：同一 action 注册多个 Tool 时应先确认是否真的需要折叠。
  * <p>
- * Planner 依然不接触 Tool 实例，只拿到描述对象（ADR-004）。
+ * Planner 依然不接触 Tool 实例，只拿到描述对象（AP-016）。
  */
 @Slf4j
 @Component

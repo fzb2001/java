@@ -139,7 +139,7 @@ Pipeline.execute
    ↓
 for each PipelineNode（@Order 保证顺序）:
    PlannerNode  → 生成 ExecutionPlan 并写入 context
-   ExecutorNode → 若 context 存在 ExecutionPlan 则委托 executePlan() 执行，否则执行默认逻辑（AgentExecutor）
+   ExecutorNode → 校验 context 中存在 ExecutionPlan 后委托 executePlan() 执行；缺失则直接失败
 ```
 
 ## 5.3 计划模式（标准执行路径）
@@ -206,7 +206,7 @@ for (Map.Entry<String, String> entry : currentStep.getInputMapping().entrySet())
     toolInput.put(paramName, value);
 }
 
-// 3. 两阶段解析 Tool（ADR-003：先选 Capability，再选 Tool）
+// 3. 两阶段解析 Tool（ADR-005：先选 Capability，再选 Tool）
 //    阶段一：Action → 候选 Capability（Registry 能力匹配）
 List<CapabilityMetadata> capCandidates = toolRegistry.matchCapabilities(currentStep.getAction());
 String capabilityId = toolSelector.selectCapability(currentStep.getAction(), capCandidates, context);
@@ -224,7 +224,7 @@ currentStep.setStatus(StepStatus.SUCCESS);
 executionPlan.setCurrentStep(executionPlan.getCurrentStep() + 1);
 ```
 
-> **现状说明**：上述 ToolRegistry 驱动逻辑由 `DefaultPipeline.executePlan()` 实现（计划模式），并已作为 V1.1 的标准执行路径接入运行时（ADR-009 收敛完成）：节点模式中 `PlannerNode` 先生成 ExecutionPlan，`ExecutorNode` 检测到计划后委托 `pipeline.executePlan()` 执行；无计划时才回退 `AgentExecutor`。
+> **现状说明**：上述 ToolRegistry 驱动逻辑由 `DefaultPipeline.executePlan()` 实现（计划模式），并已作为 V1.1 的标准执行路径接入运行时（节点模式与计划模式的收敛已完成）：节点模式中 `PlannerNode` 先生成 ExecutionPlan，`ExecutorNode` 检测到计划后委托 `pipeline.executePlan()` 执行；计划缺失视为上游契约被破坏，直接失败。
 
 ---
 
@@ -269,7 +269,7 @@ Step2 input
 
 # 十、异常处理（Fail-Fast）
 
-V1 采用 **Fail-Fast（快速失败）** 策略（ADR-007）：
+V1 采用 **Fail-Fast（快速失败）** 策略（无兜底，失败即终止）：
 
 ```
 Step Execute

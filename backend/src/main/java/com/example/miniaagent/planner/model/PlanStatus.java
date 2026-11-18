@@ -8,7 +8,7 @@ package com.example.miniaagent.planner.model;
  * 完整生命周期：
  * CREATED → RUNNING → STEP_EXECUTING → REFLECTION → FINISHED
  * <p>
- * 符合 AP-034: Plan 与 State 概念分离
+ * 符合 AP-010: ExecutionPlan 是执行核心对象（状态是计划的一部分）
  */
 public enum PlanStatus {
 

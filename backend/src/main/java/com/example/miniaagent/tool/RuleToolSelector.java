@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * 规则 Tool 选择器（V1 默认实现）
  * <p>
- * 对应文档中"LLM 负责动态选择"的 V1 占位实现（ADR-003 / ADR-004）：
+ * 对应文档中"LLM 负责动态选择"的规则兜底实现（见 docs/design/tool.md）：
  * - 候选 Capability 为空 → null（由 Pipeline 报错）
  * - 有候选 → 取第一个（V1 确定性规则；未来 LLM 将按描述/上下文选择）
  * <p>
