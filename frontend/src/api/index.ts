@@ -1,21 +1,15 @@
 import axios from 'axios'
-import type {
-  Agent,
-  AgentPayload,
-  ApiResponse,
-  ChatMessageVO,
-  RuntimeExecuteRequest,
-  RuntimeResult
-} from '@/types'
+import type { Agent, AgentPayload, ApiResponse, ChatMessageVO } from '@/types'
+import { API_BASE } from './base'
 
 const instance = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE,
   timeout: 20000
 })
 
 /**
- * 统一业务错误对象：把后端失败响应中的 data（如 RuntimeResult）挂到 Error 上，
- * 便于调用方在 catch 中展示计划状态等执行详情。
+ * 统一业务错误对象：把后端失败响应中的 data 挂到 Error 上，
+ * 便于调用方在 catch 中按需读取执行详情。
  */
 function businessError(message: string, data?: unknown): Error {
   const error = new Error(message) as Error & { data?: unknown }
@@ -39,31 +33,15 @@ instance.interceptors.response.use(
   }
 )
 
-// 系统
-export const ping = () => instance.get<ApiResponse<string>>('/system/ping')
-
-// Agent 管理
+// Agent：页面只用「列表」与「初始化」两个能力，增删改暂无可视入口
 export const listAgents = () => instance.get<ApiResponse<Agent[]>>('/agent')
-export const getAgent = (id: number) => instance.get<ApiResponse<Agent>>(`/agent/${id}`)
 export const createAgent = (payload: AgentPayload) =>
   instance.post<ApiResponse<Agent>>('/agent', payload)
-export const updateAgent = (id: number, payload: AgentPayload) =>
-  instance.put<ApiResponse<Agent>>(`/agent/${id}`, payload)
-export const deleteAgent = (id: number) => instance.delete<ApiResponse<null>>(`/agent/${id}`)
-
-/**
- * 执行 Agent
- * <p>
- * 单独放宽超时：后端 LLM 调用（本地 Ollama）超时为 120s，
- * 沿用全局 20s 会在模型推理时被前端提前判定失败。
- */
-export const runtimeExecute = (payload: RuntimeExecuteRequest) =>
-  instance.post<ApiResponse<RuntimeResult>>('/runtime/execute', payload, { timeout: 180000 })
 
 /**
  * 查询会话消息（服务端历史）
  * <p>
- * limit 默认 100（后端上限 200）；会话从未落库时返回空数组，不是 404。
+ * 默认取 100 条；后端默认 50、上限 200。会话从未落库时返回空数组，不是 404。
  */
 export const listConversationMessages = (conversationId: string, limit = 100) =>
   instance.get<ApiResponse<ChatMessageVO[]>>(

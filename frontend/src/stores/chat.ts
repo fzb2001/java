@@ -27,6 +27,8 @@ export interface ChatMessage {
   tokenUsage?: number | null
   /** 本轮使用的模型名 */
   modelName?: string | null
+  /** 本轮成功执行的工具次数 */
+  toolCalls?: number | null
   /** 消息时间，ISO-8601 字符串 */
   createTime?: string
 }
@@ -61,6 +63,19 @@ function uid(): string {
     return crypto.randomUUID()
   }
   return 'web-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10)
+}
+
+/**
+ * 会话标题
+ * <p>
+ * 与服务端 MemoryServiceImpl 同一规则：先 trim、把连续空白压成一个空格，再截 30 字。
+ * 长度必须与 app.memory.title-max-length 一致，否则侧边栏标题与落库值永远不同。
+ */
+const TITLE_MAX_LENGTH = 30
+
+function toTitle(content: string): string {
+  const normalized = content.trim().replace(/\s+/g, ' ')
+  return normalized.slice(0, TITLE_MAX_LENGTH) || '新对话'
 }
 
 function load(): Conversation[] {
@@ -184,9 +199,9 @@ export const useChatStore = defineStore('chat', {
       const conv = this.active
       if (!conv) return
       conv.messages.push(message)
-      // 用第一条用户消息作为会话标题（服务端同样规则，保持两边一致）
+      // 用第一条用户消息作为会话标题（规则与服务端一致）
       if (message.role === 'user' && (conv.title === '新对话' || !conv.title)) {
-        conv.title = message.content.slice(0, 24) || '新对话'
+        conv.title = toTitle(message.content)
       }
       conv.updatedAt = Date.now()
       this.persist()
@@ -222,13 +237,6 @@ export const useChatStore = defineStore('chat', {
       this.patchMessageIn(this.activeId, index, patch)
     },
 
-    /** 更新当前会话最后一条消息 */
-    updateLastMessage(patch: Partial<ChatMessage>) {
-      const conv = this.active
-      if (!conv || !conv.messages.length) return
-      this.patchMessage(conv.messages.length - 1, patch)
-    },
-
     /**
      * 用服务端消息覆盖本地缓存
      * <p>
@@ -241,7 +249,7 @@ export const useChatStore = defineStore('chat', {
       conv.messages = messages
       const firstUser = messages.find((m) => m.role === 'user')
       if (firstUser && (!conv.title || conv.title === '新对话')) {
-        conv.title = firstUser.content.slice(0, 24) || '新对话'
+        conv.title = toTitle(firstUser.content)
       }
       conv.updatedAt = Date.now()
       this.persist()

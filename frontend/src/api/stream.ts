@@ -1,11 +1,13 @@
 import type {
   RuntimeExecuteRequest,
+  StreamAnswerPayload,
   StreamDonePayload,
   StreamErrorPayload,
   StreamPlanPayload,
   StreamStartPayload,
   StreamStepPayload
 } from '@/types'
+import { API_BASE } from './base'
 
 /**
  * 流式执行的回调集合
@@ -27,7 +29,8 @@ interface SseFrame {
   data: string
 }
 
-const STREAM_URL = '/api/runtime/stream'
+/** 与 axios 复用同一前缀，换域名 / 子路径时不会只坏一条链路 */
+const STREAM_URL = `${API_BASE}/runtime/stream`
 
 /**
  * 流式执行 Agent
@@ -87,7 +90,7 @@ export async function streamRuntimeExecute(
         handlers.onStep?.(body as StreamStepPayload)
         break
       case 'answer':
-        handlers.onAnswer?.((body as { delta?: string }).delta ?? '')
+        handlers.onAnswer?.((body as StreamAnswerPayload).delta ?? '')
         break
       case 'done':
         settled = true

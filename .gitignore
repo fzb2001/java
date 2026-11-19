@@ -59,6 +59,8 @@ npm-debug.log
 
 # Frontend build output
 frontend/dist/
+# vite 在解析配置时产生的临时文件
+*.timestamp-*.mjs
 
 # Backend build output
 backend/target/

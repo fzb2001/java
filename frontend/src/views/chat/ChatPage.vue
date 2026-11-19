@@ -144,7 +144,9 @@
                 <span v-if="m.failed" class="chip is-danger">失败</span>
                 <span v-if="m.truncated && !m.failed" class="chip is-warn">回答不完整</span>
                 <span v-if="m.duration" class="chip">{{ m.duration }} ms</span>
-                <span v-if="m.planStatus" class="chip">计划 {{ m.planStatus }}</span>
+                <span v-if="m.planStatus" class="chip">计划 {{ planStatusLabel(m.planStatus) }}</span>
+                <span v-if="m.modelName" class="chip">{{ m.modelName }}</span>
+                <span v-if="m.toolCalls" class="chip">{{ m.toolCalls }} 次工具</span>
                 <span v-if="m.tokenUsage" class="chip">{{ m.tokenUsage }} tokens</span>
                 <button
                   v-if="m.traceId"
@@ -229,6 +231,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { createAgent, listAgents } from '@/api'
 import { streamRuntimeExecute } from '@/api/stream'
 import { useChatStore } from '@/stores/chat'
+import { planStatusLabel } from '@/utils/planStatus'
 import type { Agent } from '@/types'
 import MarkdownView from '@/components/MarkdownView.vue'
 
@@ -301,7 +304,7 @@ const resizeInput = async () => {
 watch(() => chat.activeId, scrollToBottom)
 watch(draft, resizeInput)
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
@@ -502,7 +505,8 @@ const send = async () => {
             duration: payload.duration,
             planStatus: payload.planStatus ?? undefined,
             tokenUsage: payload.tokenUsage ?? null,
-            modelName: payload.modelName ?? null
+            modelName: payload.modelName ?? null,
+            toolCalls: payload.toolCalls ?? null
           })
           online.value = true
           chat.persist()

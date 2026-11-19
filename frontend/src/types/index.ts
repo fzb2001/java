@@ -2,10 +2,8 @@
  * 前端类型定义
  * <p>
  * 与后端 VO / DTO 一一对应，字段命名保持后端 JSON 原样（camelCase）。
- * 修改时请对照：
- * - AgentVO / AgentCreateRequest
- * - RuntimeResult / RuntimeExecuteRequest
- * - ChatMessageVO
+ * 可空性按后端实际序列化结果声明：后端用包装类型（Long / Integer / String），
+ * 未赋值时序列化为 null，这里不能写成必填非空。
  */
 
 export interface ApiResponse<T = unknown> {
@@ -14,14 +12,14 @@ export interface ApiResponse<T = unknown> {
   data: T
 }
 
-/** 对应后端 AgentVO */
+/** 对应后端 AgentVO；description / systemPrompt 为 TEXT 列，可为空 */
 export interface Agent {
   id: number
   name: string
-  description?: string
-  systemPrompt?: string
-  createTime?: string
-  updateTime?: string
+  description?: string | null
+  systemPrompt?: string | null
+  createTime?: string | null
+  updateTime?: string | null
 }
 
 /** 对应后端 AgentCreateRequest / AgentUpdateRequest */
@@ -31,6 +29,18 @@ export interface AgentPayload {
   systemPrompt?: string
 }
 
+/** 对应后端 PlanStatus 枚举 */
+export type PlanStatus =
+  | 'CREATED'
+  | 'RUNNING'
+  | 'STEP_EXECUTING'
+  | 'REFLECTION'
+  | 'FINISHED'
+  | 'FAILED'
+
+/** 对应后端 PlanStepStatus 枚举 */
+export type PlanStepStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED'
+
 export interface PlanStep {
   stepId: string
   name: string
@@ -38,7 +48,7 @@ export interface PlanStep {
   action: string
   inputMapping: Record<string, string>
   outputKey?: string
-  status: string
+  status: PlanStepStatus
   result?: unknown
   errorMessage?: string
 }
@@ -48,36 +58,14 @@ export interface ExecutionPlan {
   name: string
   goal: string
   steps: PlanStep[]
-  status: string
+  status: PlanStatus
   currentStep?: number
   result?: unknown
   createTime?: string
   updateTime?: string
 }
 
-/**
- * 对应后端 RuntimeResult
- * <p>
- * tokenUsage / modelName / toolCalls 已由 DefaultAgentRuntime 回填；
- * 端点不返回 usage（如 Ollama 兼容端点）时仍为 null，所以只能「有值才展示」。
- */
-export interface RuntimeResult {
-  success: boolean
-  message: string
-  startTime: number
-  endTime: number
-  duration: number
-  agentId: number
-  conversationId: string
-  data?: unknown
-  errorMessage?: string
-  traceId?: string
-  tokenUsage?: number | null
-  toolCalls?: number | null
-  modelName?: string | null
-  plan?: ExecutionPlan
-}
-
+/** 同步执行接口的请求体（当前前端主链路走 SSE，此类型供流式请求复用） */
 export interface RuntimeExecuteRequest {
   agentId: number
   conversationId?: string
@@ -100,6 +88,7 @@ export interface ChatMessageVO {
 // 与后端 RuntimeStreamController / SseStreamSink 一一对应
 
 export interface StreamStartPayload {
+  /** 协议版本，后端当前固定发 1 */
   v?: number
   traceId: string
   conversationId?: string
@@ -111,7 +100,7 @@ export interface StreamPlanStep {
   stepId?: string
   name?: string
   action?: string
-  status?: string
+  status?: PlanStepStatus
 }
 
 /** 计划事件刻意不带各步结果：工具数据只喂给模型，不回显到前端 */
@@ -126,7 +115,7 @@ export interface StreamStepPayload {
   stepId?: string
   name?: string
   action?: string
-  status: string
+  status: PlanStepStatus
   index?: number
   total?: number
   durationMs?: number
@@ -142,7 +131,7 @@ export interface StreamDonePayload {
   traceId?: string
   conversationId?: string
   duration?: number
-  planStatus?: string | null
+  planStatus?: PlanStatus | null
   /** 完整回答：漏收 answer 帧时用它兜底校正 */
   data: string
   modelName?: string | null
