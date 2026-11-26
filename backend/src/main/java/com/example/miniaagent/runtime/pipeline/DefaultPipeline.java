@@ -2,6 +2,7 @@ package com.example.miniaagent.runtime.pipeline;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
+import com.example.miniaagent.agent.domain.ExecutionHistory.HistoryEntry;
 import com.example.miniaagent.event.EventBus;
 import com.example.miniaagent.event.ExecutionPlanCompletedEvent;
 import com.example.miniaagent.event.PlanStepCompletedEvent;
@@ -10,6 +11,10 @@ import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.planner.model.PlanStep;
 import com.example.miniaagent.planner.model.PlanStepStatus;
+import com.example.miniaagent.reflection.core.ReflectionAction;
+import com.example.miniaagent.reflection.core.ReflectionPort;
+import com.example.miniaagent.reflection.core.ReflectionRequest;
+import com.example.miniaagent.reflection.core.ReflectionVerdict;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.progress.ExecutionProgressListener;
 import com.example.miniaagent.tool.Tool;
@@ -24,8 +29,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -33,11 +40,9 @@ import java.util.function.Consumer;
  * <p>
  * Pipeline 是 Agent Runtime 中负责执行 ExecutionPlan 的核心模块。
  * <p>
- * V1 阶段采用 Fail-Fast 策略：
- * - 当某个 PlanStep 执行抛出异常时，立即捕获异常
- * - 将当前 Step 状态标记为 FAILED，记录 errorMessage
- * - 将 ExecutionPlan 整体状态标记为 FAILED
- * - 停止后续所有 Step 的执行，返回错误信息给上层 Runtime
+ * 执行失败默认 Fail-Fast；启用 Reflection 后，单步失败会先交给
+ * {@link ReflectionPort} 判断「重试 / 换工具 / 放弃」，整条执行最多重试一次。
+ * 无论结论如何，最终仍是「一步失败即终止计划」，不做多轮反思。
  * <p>
  * 核心执行流程：
  * 1. 获取当前待执行的 Step
@@ -46,25 +51,47 @@ import java.util.function.Consumer;
  * 4. 将结果存入 RuntimeData（使用 outputKey）
  * 5. 更新 Step 状态为 SUCCESS，推进 currentStep 索引
  * <p>
- * 执行失败策略为 Fail-Fast，设计说明见 docs/design/pipeline.md
+ * 执行失败策略见 docs/design/pipeline.md 与 docs/design/reflection.md
  */
 @Slf4j
 @Component
 public class DefaultPipeline implements Pipeline {
 
+    /**
+     * 单条执行允许的重试次数（PRD M3：最多重试 1 次）
+     * <p>
+     * 是「每次 executePlan 一份」的局部预算，不是全局状态：多请求并发时互不影响。
+     */
+    private static final int RETRY_BUDGET = 1;
+
     private final List<PipelineNode> nodes;
     private final ToolRegistry toolRegistry;
     private final ToolSelector toolSelector;
     private final EventBus eventBus;
+    private final ReflectionPort reflection;
 
     @Autowired
     public DefaultPipeline(List<PipelineNode> nodes, ToolRegistry toolRegistry,
-                           ToolSelector toolSelector, EventBus eventBus) {
+                           ToolSelector toolSelector, EventBus eventBus, ReflectionPort reflection) {
         // 节点在构造期确定（由 Spring 注入），运行期不允许增删，避免并发修改单例状态
         this.nodes = List.copyOf(nodes);
         this.toolRegistry = toolRegistry;
         this.toolSelector = toolSelector;
         this.eventBus = eventBus;
+        this.reflection = reflection;
+    }
+
+    /**
+     * 测试用构造器：不启用反思，行为等价于纯 Fail-Fast
+     *
+     * @param nodes        节点
+     * @param toolRegistry 工具注册中心
+     * @param toolSelector 工具选择器
+     * @param eventBus     事件总线
+     */
+    public DefaultPipeline(List<PipelineNode> nodes, ToolRegistry toolRegistry,
+                           ToolSelector toolSelector, EventBus eventBus) {
+        this(nodes, toolRegistry, toolSelector, eventBus, ReflectionPort.noop());
     }
 
     @PostConstruct
@@ -123,6 +150,10 @@ public class DefaultPipeline implements Pipeline {
             plan.touch();
 
             int stepCount = plan.getStepCount();
+            // 反思重试预算：整条执行共享一份，避免「每步各重试一次」把总次数放大
+            int remainingRetries = RETRY_BUDGET;
+            // 换工具后不再回退到已经失败过的工具
+            Set<String> excludedToolIds = new HashSet<>();
             // 使用 while 循环 + currentStep 推进，符合文档 §7 契约：
             // 完成后显式 currentStep + 1，而非 for 循环预先设索引
             while (plan.getCurrentStep() != null && plan.getCurrentStep() < stepCount) {
@@ -149,13 +180,14 @@ public class DefaultPipeline implements Pipeline {
                 notifyQuietly(context, listener -> listener.onStepStarted(currentStep, stepIndex, stepCount));
 
                 Tool tool = null;
+                ResolvedTool resolved = null;
                 try {
                     // 3. 准备输入参数（从 RuntimeData 中按 inputMapping 提取）- 文档 §7
                     Map<String, Object> toolInput = prepareInput(currentStep, context);
 
                     // 4. 两阶段解析 Tool 并执行（ADR-005：先选 Capability，再选 Tool）
                     String action = currentStep.getAction();
-                    ResolvedTool resolved = resolveToolForStep(action, context);
+                    resolved = resolveToolForStep(action, context, excludedToolIds);
                     if (resolved == null) {
                         throw new RuntimeException("No executable tool for action: " + action);
                     }
@@ -198,17 +230,53 @@ public class DefaultPipeline implements Pipeline {
                     );
 
                 } catch (Exception e) {
-                    log.error("步骤执行失败: {}", currentStep.getName(), e);
+                    long stepDuration = System.currentTimeMillis() - stepStartTime;
 
                     currentStep.setStatus(PlanStepStatus.FAILED);
                     currentStep.setErrorMessage(e.getMessage());
 
-                    long stepDuration = System.currentTimeMillis() - stepStartTime;
+                    // 失败后先问一句「再试一次、换个工具，还是放弃」
+                    ReflectionVerdict verdict = consultReflection(
+                            plan, currentStep, stepIndex, resolved, e, context, excludedToolIds);
+
+                    if (verdict.canRetry() && remainingRetries > 0) {
+                        remainingRetries--;
+                        if (verdict.action() == ReflectionAction.SWITCH_TOOL && resolved != null) {
+                            excludedToolIds.add(resolved.selection().toolId());
+                        }
+
+                        currentStep.setRetryCount(currentStep.getRetryCount() + 1);
+                        currentStep.setStatus(PlanStepStatus.RUNNING);
+                        currentStep.setErrorMessage(null);
+
+                        // 重试不推进 currentStep：下一轮重新执行同一步。
+                        // 这次失败也要留痕，否则轨迹里只看到成功的一次，看不出「试过什么」。
+                        HistoryEntry retryEntry = context.getExecutionHistory().addEntry(
+                                currentStep.getStepId(),
+                                currentStep.getAction(),
+                                tool != null ? tool.getClass().getSimpleName() : currentStep.getAction(),
+                                null,
+                                null,
+                                false,
+                                e.getMessage(),
+                                stepDuration
+                        );
+                        retryEntry.setReflection(verdict.toTraceText());
+                        retryEntry.setRetryCount(currentStep.getRetryCount());
+
+                        log.warn("步骤 {} 失败（{}），反思结论 {}，开始第 {} 次重试",
+                                currentStep.getName(), e.getMessage(), verdict.toTraceText(),
+                                currentStep.getRetryCount());
+                        plan.touch();
+                        continue;
+                    }
+
+                    log.error("步骤执行失败: {}（反思结论：{}）", currentStep.getName(), verdict.toTraceText(), e);
 
                     publishPlanStepCompletedEvent(plan, currentStep, false, null, e.getMessage(), stepDuration, context.getTraceId());
                     notifyQuietly(context, listener -> listener.onStepFinished(currentStep, false, stepDuration));
 
-                    context.getExecutionHistory().addEntry(
+                    HistoryEntry failedEntry = context.getExecutionHistory().addEntry(
                             currentStep.getStepId(),
                             currentStep.getAction(),
                             // 失败可能发生在工具解析之前，此时没有工具名，退回 action 但保持与成功分支同口径
@@ -219,6 +287,8 @@ public class DefaultPipeline implements Pipeline {
                             e.getMessage(),
                             stepDuration
                     );
+                    failedEntry.setReflection(verdict.toTraceText());
+                    failedEntry.setRetryCount(currentStep.getRetryCount());
 
                     // Fail-Fast：Step 失败 -> Plan FAILED -> 停止
                     plan.setStatus(PlanStatus.FAILED);
@@ -322,11 +392,12 @@ public class DefaultPipeline implements Pipeline {
      * <p>
      * 决策层只接收 Metadata，不接触 Tool Java 实例；Tool Registry 不负责决策。
      *
-     * @param action  能力单元标识
-     * @param context Agent 运行上下文
+     * @param action           能力单元标识
+     * @param context          Agent 运行上下文
+     * @param excludedToolIds  本次执行中已失败、不再参与选择的工具（换工具重试时累积）
      * @return 可执行的 Tool 实例；任一步骤无候选/选择失败返回 null
      */
-    private ResolvedTool resolveToolForStep(String action, AgentContext context) {
+    private ResolvedTool resolveToolForStep(String action, AgentContext context, Set<String> excludedToolIds) {
         // 阶段一：Action → 候选 Capability（Registry 能力匹配）
         List<CapabilityMetadata> capCandidates = toolRegistry.matchCapabilities(action);
         if (capCandidates.isEmpty()) {
@@ -339,9 +410,13 @@ public class DefaultPipeline implements Pipeline {
         }
 
         // 阶段二：Capability 内 → 候选 Tool（Registry 提供 Metadata，决策层选择）
-        List<ToolMetadata> toolCandidates = toolRegistry.getToolMetadata(capabilityId, action);
+        // 过滤掉已失败的实现：反思判定「换工具」后，不能又把同一个工具选回来
+        List<ToolMetadata> toolCandidates = toolRegistry.getToolMetadata(capabilityId, action).stream()
+                .filter(metadata -> metadata.getToolId() == null
+                        || !excludedToolIds.contains(metadata.getToolId()))
+                .toList();
         if (toolCandidates.isEmpty()) {
-            log.warn("能力 {} 下没有可执行工具: {}", capabilityId, action);
+            log.warn("能力 {} 下没有可执行工具（已排除 {}）: {}", capabilityId, excludedToolIds, action);
             return null;
         }
         ToolSelection selection = toolSelector.selectTool(action, capabilityId, toolCandidates, context);
@@ -355,13 +430,85 @@ public class DefaultPipeline implements Pipeline {
             log.warn("工具定位失败: capability={}, tool={}", capabilityId, selection.toolId());
             return null;
         }
-        return new ResolvedTool(tool, selection);
+        return new ResolvedTool(tool, selection, capabilityId);
     }
 
     /**
-     * 步骤解析结果：Tool 实例 + 选择依据（供执行历史记录）
+     * 步骤解析结果：Tool 实例 + 选择依据 + 命中的能力域
+     * <p>
+     * 带上 capabilityId 是为了反思时能列出「同一能力域下还能换哪个工具」。
      */
-    private record ResolvedTool(Tool tool, ToolSelection selection) {
+    private record ResolvedTool(Tool tool, ToolSelection selection, String capabilityId) {
+    }
+
+    /**
+     * 请求反思：失败后该重试、换工具还是放弃
+     * <p>
+     * 三条兜底规则，都是为了防止「反思本身变成新的故障源」：
+     * <ul>
+     *   <li>端口抛异常 → 放弃（绝不因为反思失败而重试）</li>
+     *   <li>建议换工具但没有其他候选 → 放弃（否则会反复选回同一个）</li>
+     *   <li>建议的工具不在候选内 → 退化为候选中的第一个</li>
+     * </ul>
+     *
+     * @param plan    所属计划
+     * @param step    失败的步骤
+     * @param index   步骤下标
+     * @param resolved 本次解析到的工具，可能为 null（工具解析阶段就失败）
+     * @param error   失败原因
+     * @param context 执行上下文
+     * @param excludedToolIds 已排除的工具
+     * @return 结论，永不为 null
+     */
+    private ReflectionVerdict consultReflection(ExecutionPlan plan, PlanStep step, int index,
+                                                ResolvedTool resolved, Exception error,
+                                                AgentContext context, Set<String> excludedToolIds) {
+        String capabilityId = resolved == null ? null : resolved.capabilityId();
+        String toolId = resolved == null ? null : resolved.selection().toolId();
+        List<String> alternatives = listAlternativeToolIds(step.getAction(), capabilityId, toolId, excludedToolIds);
+
+        // 进入反思阶段：计划状态在这段时间里应该是 REFLECTION，而不是含糊的 STEP_EXECUTING
+        plan.setStatus(PlanStatus.REFLECTION);
+        plan.touch();
+
+        ReflectionVerdict verdict;
+        try {
+            verdict = reflection.decide(
+                    new ReflectionRequest(plan, step, index, capabilityId, toolId,
+                            error.getMessage(), alternatives),
+                    context);
+        } catch (Exception e) {
+            log.warn("反思调用异常，按放弃处理: step={}", step.getStepId(), e);
+            return ReflectionVerdict.abort("反思调用异常");
+        }
+
+        if (verdict == null) {
+            return ReflectionVerdict.abort("反思无结论");
+        }
+        if (verdict.action() == ReflectionAction.SWITCH_TOOL) {
+            if (alternatives.isEmpty()) {
+                log.info("反思建议换工具，但能力 {} 下没有其他候选，降级为放弃", capabilityId);
+                return ReflectionVerdict.abort(verdict.reason());
+            }
+            if (verdict.suggestedTool() == null || !alternatives.contains(verdict.suggestedTool())) {
+                return ReflectionVerdict.switchTool(verdict.reason(), alternatives.get(0));
+            }
+        }
+        return verdict;
+    }
+
+    /**
+     * 列出同一能力域下、除当前工具与已排除工具之外的可选工具
+     */
+    private List<String> listAlternativeToolIds(String action, String capabilityId,
+                                                 String toolId, Set<String> excludedToolIds) {
+        if (capabilityId == null) {
+            return List.of();
+        }
+        return toolRegistry.getToolMetadata(capabilityId, action).stream()
+                .map(ToolMetadata::getToolId)
+                .filter(id -> id != null && !id.equals(toolId) && !excludedToolIds.contains(id))
+                .toList();
     }
 
     private void publishPlanStepStartedEvent(ExecutionPlan plan, PlanStep step, String traceId) {

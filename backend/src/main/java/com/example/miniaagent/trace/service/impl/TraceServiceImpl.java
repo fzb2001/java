@@ -154,7 +154,8 @@ public class TraceServiceImpl implements TraceService {
             step.setSuccess(entry.isSuccess());
             step.setErrorMessage(entry.getErrorMessage());
             step.setDurationMs(entry.getDuration());
-            step.setRetryCount(0);
+            step.setReflection(entry.getReflection());
+            step.setRetryCount(entry.getRetryCount() == null ? 0 : entry.getRetryCount());
             step.setCreateTime(LocalDateTime.now());
             steps.add(step);
         }

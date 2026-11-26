@@ -66,6 +66,13 @@ public class PlanStep {
     private String errorMessage;
 
     /**
+     * 该步骤被重试的次数（Reflection 判定 RETRY / SWITCH_TOOL 时递增）
+     * <p>
+     * 属于执行期状态，不参与计划契约；写入轨迹时同 {@code execution_step.retry_count}。
+     */
+    private int retryCount;
+
+    /**
      * 添加输入映射
      *
      * @param paramName 参数名（Tool 需要的参数名）

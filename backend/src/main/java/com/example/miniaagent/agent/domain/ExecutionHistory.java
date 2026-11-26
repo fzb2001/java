@@ -42,9 +42,9 @@ public class ExecutionHistory {
      * @param errorMsg 错误信息（失败时）
      * @param duration 耗时（毫秒）
      */
-    public void addEntry(String stepId, String action, String toolName, Object input, Object output,
-                         boolean success, String errorMsg, long duration) {
-        addEntry(stepId, action, toolName, input, output, success, errorMsg, duration, null, null);
+    public HistoryEntry addEntry(String stepId, String action, String toolName, Object input, Object output,
+                                 boolean success, String errorMsg, long duration) {
+        return addEntry(stepId, action, toolName, input, output, success, errorMsg, duration, null, null);
     }
 
     /**
@@ -62,10 +62,11 @@ public class ExecutionHistory {
      * @param duration        耗时（毫秒）
      * @param selectionReason 工具选择理由
      * @param selectionSource 工具选择来源（single / rule / llm / fallback）
+     * @return 新建的记录条目，调用方可继续填充 reflection / retryCount
      */
-    public void addEntry(String stepId, String action, String toolName, Object input, Object output,
-                         boolean success, String errorMsg, long duration,
-                         String selectionReason, String selectionSource) {
+    public HistoryEntry addEntry(String stepId, String action, String toolName, Object input, Object output,
+                                 boolean success, String errorMsg, long duration,
+                                 String selectionReason, String selectionSource) {
         HistoryEntry entry = new HistoryEntry();
         entry.setStepId(stepId);
         entry.setAction(action);
@@ -79,6 +80,7 @@ public class ExecutionHistory {
         entry.setSelectionSource(selectionSource);
         entry.setTimestamp(LocalDateTime.now());
         entries.add(entry);
+        return entry;
     }
 
     /**
@@ -180,5 +182,17 @@ public class ExecutionHistory {
          * 工具选择来源：single / rule / llm / fallback
          */
         private String selectionSource;
+
+        /**
+         * Reflection 结论，形如 "RETRY: 连接超时，可能是瞬时抖动"
+         * <p>
+         * 只在被反思过的失败尝试上非空，供轨迹回放与事后评估反思质量。
+         */
+        private String reflection;
+
+        /**
+         * 该步骤的重试次数（0 表示首次执行）
+         */
+        private Integer retryCount;
     }
 }
