@@ -152,8 +152,8 @@
                   v-if="m.traceId"
                   type="button"
                   class="chip is-action"
-                  :title="'点击复制 traceId：' + m.traceId"
-                  @click="copy(m.traceId)"
+                  title="查看执行轨迹"
+                  @click="openTrace(m.traceId)"
                 >
                   trace {{ m.traceId.slice(0, 8) }}
                 </button>
@@ -222,17 +222,96 @@
         </div>
       </footer>
     </main>
+
+    <!-- ============ 执行轨迹抽屉（M2 Trace）============ -->
+    <el-drawer v-model="traceOpen" direction="rtl" size="560px">
+      <template #header>
+        <div class="trace-head">
+          <span class="trace-title">执行轨迹</span>
+          <span v-if="traceDetail" class="trace-id">{{ traceDetail.traceId.slice(0, 8) }}</span>
+          <button
+            v-if="traceDetail"
+            type="button"
+            class="trace-copy"
+            @click="copy(traceDetail.traceId)"
+          >
+            复制完整 ID
+          </button>
+        </div>
+      </template>
+
+      <div v-if="traceLoading" class="trace-hint">正在加载轨迹…</div>
+      <div v-else-if="traceError" class="trace-hint is-error">{{ traceError }}</div>
+
+      <template v-else-if="traceDetail">
+        <div class="trace-summary">
+          <span class="chip" :class="traceDetail.success ? '' : 'is-danger'">
+            {{ planStatusLabel(traceDetail.status) || (traceDetail.success ? '已完成' : '失败') }}
+          </span>
+          <span class="chip">{{ traceDetail.durationMs }} ms</span>
+          <span v-if="traceDetail.modelName" class="chip">{{ traceDetail.modelName }}</span>
+          <span v-if="traceDetail.promptTokens != null" class="chip">
+            ↑{{ traceDetail.promptTokens }} ↓{{ traceDetail.completionTokens ?? 0 }}
+          </span>
+        </div>
+
+        <p class="trace-goal">{{ traceDetail.goal || traceDetail.userInput }}</p>
+
+        <div v-if="!traceDetail.steps.length" class="trace-hint">
+          本次执行没有调用工具{{ traceDetail.success ? '' : '（在规划阶段就失败了）' }}
+        </div>
+
+        <ol v-else class="trace-steps">
+          <li
+            v-for="step in traceDetail.steps"
+            :key="step.stepIndex"
+            class="trace-step"
+            :class="{ 'is-failed': step.success === false }"
+          >
+            <div class="trace-step-head">
+              <span class="trace-index">{{ step.stepIndex + 1 }}</span>
+              <span class="trace-name">{{ step.name || step.action }}</span>
+              <span class="chip" :class="step.success ? '' : 'is-danger'">
+                {{ step.success ? '成功' : '失败' }}
+              </span>
+              <span v-if="step.retryCount" class="chip is-warn">重试 {{ step.retryCount }}</span>
+              <span class="trace-dur">{{ step.durationMs }} ms</span>
+            </div>
+
+            <div class="trace-meta">
+              <code>{{ step.action }}</code>
+              <span v-if="step.toolName">· {{ step.toolName }}</span>
+              <span v-if="step.selectionSource">· {{ step.selectionSource }}</span>
+            </div>
+
+            <p v-if="step.selectionReason" class="trace-line is-quiet">
+              选择理由：{{ step.selectionReason }}
+            </p>
+            <p v-if="step.reflection" class="trace-line is-reflection">
+              反思：{{ step.reflection }}
+            </p>
+            <p v-if="step.errorMessage" class="trace-line is-error">{{ step.errorMessage }}</p>
+
+            <details v-if="step.inputJson || step.outputJson" class="trace-io">
+              <summary>入参 / 出参</summary>
+              <pre v-if="step.inputJson" class="trace-json">{{ prettyJson(step.inputJson) }}</pre>
+              <pre v-if="step.outputJson" class="trace-json">{{ prettyJson(step.outputJson) }}</pre>
+            </details>
+          </li>
+        </ol>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createAgent, listAgents } from '@/api'
+import { createAgent, getTrace, listAgents } from '@/api'
 import { streamRuntimeExecute } from '@/api/stream'
 import { useChatStore } from '@/stores/chat'
 import { planStatusLabel } from '@/utils/planStatus'
-import type { Agent } from '@/types'
+import type { Agent, TraceDetail } from '@/types'
 import MarkdownView from '@/components/MarkdownView.vue'
 
 const chat = useChatStore()
@@ -265,6 +344,12 @@ const online = ref(false)
 const sidebarOpen = ref(false)
 const bodyRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
+
+/** 轨迹抽屉：按需加载，不随消息列表预取 */
+const traceOpen = ref(false)
+const traceLoading = ref(false)
+const traceError = ref('')
+const traceDetail = ref<TraceDetail | null>(null)
 
 /** 每个会话一个中止句柄：删会话或卸载页面时终止流 */
 const controllers = new Map<string, AbortController>()
@@ -320,6 +405,38 @@ async function copy(text?: string) {
     ElMessage.success('已复制')
   } catch {
     ElMessage.warning('浏览器不允许访问剪贴板')
+  }
+}
+
+/**
+ * 打开执行轨迹
+ * <p>
+ * 先开抽屉再请求：加载态直接显示在抽屉里，避免用户点了 trace 却没有反馈。
+ * 切换会话时不清空，方便对比；重新点击会覆盖。
+ */
+async function openTrace(traceId?: string) {
+  if (!traceId) return
+  traceOpen.value = true
+  traceLoading.value = true
+  traceError.value = ''
+  traceDetail.value = null
+  try {
+    const res = await getTrace(traceId)
+    traceDetail.value = res.data.data
+  } catch (e) {
+    traceError.value = e instanceof Error ? e.message : '加载执行轨迹失败'
+  } finally {
+    traceLoading.value = false
+  }
+}
+
+/** 后端存的是 JSON 字符串（可能被截断），能格式化就格式化，不能就原样展示 */
+function prettyJson(raw?: string | null): string {
+  if (!raw) return ''
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
   }
 }
 
@@ -1379,5 +1496,170 @@ onUnmounted(() => {
   .composer-hint span:last-child {
     display: none;
   }
+}
+
+/* ================= 执行轨迹抽屉 ================= */
+.trace-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.trace-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.trace-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.trace-copy {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11px;
+  color: var(--brand-1);
+  cursor: pointer;
+}
+
+.trace-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.trace-goal {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.trace-hint {
+  padding: 18px 0;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.trace-hint.is-error {
+  color: #b91c1c;
+}
+
+.trace-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trace-step {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  background: #fff;
+}
+
+.trace-step.is-failed {
+  border-color: #fecaca;
+  background: #fffafa;
+}
+
+.trace-step-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trace-index {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand-1);
+  font-size: 11px;
+}
+
+.trace-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.trace-dur {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.trace-meta code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f5f5f4;
+  font-size: 11px;
+}
+
+.trace-line {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.trace-line.is-quiet {
+  color: var(--text-3);
+}
+
+.trace-line.is-reflection {
+  color: #6d28d9;
+}
+
+.trace-line.is-error {
+  color: #b91c1c;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.trace-io {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.trace-io summary {
+  cursor: pointer;
+  color: var(--text-3);
+}
+
+.trace-json {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>

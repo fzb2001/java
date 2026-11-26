@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Agent, AgentPayload, ApiResponse, ChatMessageVO } from '@/types'
+import type { Agent, AgentPayload, ApiResponse, ChatMessageVO, TraceDetail } from '@/types'
 import { API_BASE } from './base'
 
 const instance = axios.create({
@@ -48,3 +48,11 @@ export const listConversationMessages = (conversationId: string, limit = 100) =>
     `/conversations/${encodeURIComponent(conversationId)}/messages`,
     { params: { limit } }
   )
+
+/**
+ * 查询一次执行的完整轨迹
+ * <p>
+ * 不存在时后端返回 404，会被拦截器转成 Error，调用方按失败态展示即可。
+ */
+export const getTrace = (traceId: string) =>
+  instance.get<ApiResponse<TraceDetail>>(`/traces/${encodeURIComponent(traceId)}`)

@@ -84,6 +84,48 @@ export interface ChatMessageVO {
   createTime?: string
 }
 
+// ================= 执行轨迹（M2 Trace）=================
+
+/** 单步轨迹：对应后端 TraceStepVO */
+export interface TraceStep {
+  stepIndex: number
+  stepId?: string | null
+  name?: string | null
+  action?: string | null
+  toolName?: string | null
+  selectionReason?: string | null
+  selectionSource?: string | null
+  /** 工具入参 JSON 字符串（后端截断 8KB） */
+  inputJson?: string | null
+  outputJson?: string | null
+  success?: boolean | null
+  errorMessage?: string | null
+  durationMs?: number | null
+  /** 反思结论，形如 "RETRY: 连接超时" */
+  reflection?: string | null
+  retryCount?: number | null
+}
+
+/** 轨迹详情：对应后端 TraceDetailVO */
+export interface TraceDetail {
+  traceId: string
+  conversationId?: string | null
+  agentId?: number | null
+  userInput?: string | null
+  planId?: string | null
+  goal?: string | null
+  status?: string | null
+  success?: boolean | null
+  errorMessage?: string | null
+  stepCount?: number | null
+  durationMs?: number | null
+  modelName?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
+  createTime?: string | null
+  steps: TraceStep[]
+}
+
 // ================= SSE 流式执行事件 =================
 // 与后端 RuntimeStreamController / SseStreamSink 一一对应
 

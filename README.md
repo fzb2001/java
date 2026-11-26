@@ -118,7 +118,7 @@ frontend/src/
 
 - 工具是 demo 级 mock：`MetricFixtures` 里硬编码 server-001/002/003 的指标，没有真实采集
 - 测试全部是单元测试与 standalone MockMvc，**没有 `@SpringBootTest`**，也没有 MySQL 集成测试
-- Trace 已落库并提供查询 API，但暂无前端时间线视图
+- Trace 与 Reflection 均已落地：消息脚注的 trace 可点开查看步骤时间线（含选择理由、耗时、反思结论、入参出参）
 - Reflection 只在步骤失败时介入（重试 / 换工具 / 放弃，整条执行最多 1 次），
   不做「结果是否充分」的成功路径评审
 - 前端 Element Plus 全量引入，主包约 1 MB
