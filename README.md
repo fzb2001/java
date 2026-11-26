@@ -111,7 +111,7 @@ frontend/src/
 | [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
 | [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
 | [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-011 |
-| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection |
+| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
 | [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
 
 ## 已知限制
@@ -119,6 +119,7 @@ frontend/src/
 - 工具是 demo 级 mock：`MetricFixtures` 里硬编码 server-001/002/003 的指标，没有真实采集
 - 测试全部是单元测试与 standalone MockMvc，**没有 `@SpringBootTest`**，也没有 MySQL 集成测试
 - Trace 与 Reflection 均已落地：消息脚注的 trace 可点开查看步骤时间线（含选择理由、耗时、反思结论、入参出参）
+- 多 Agent 只支持串行（≤5 个阶段），职责区分依赖提示词，没有 action 级权限；阶段间只传文本
 - Reflection 只在步骤失败时介入（重试 / 换工具 / 放弃，整条执行最多 1 次），
   不做「结果是否充分」的成功路径评审
 - 前端 Element Plus 全量引入，主包约 1 MB

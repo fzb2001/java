@@ -68,6 +68,7 @@ public class TraceServiceImpl implements TraceService {
         ExecutionTrace trace = new ExecutionTrace();
         trace.setTraceId(traceId);
         trace.setConversationId(context.getConversationId());
+        trace.setChainId(context.getChainId());
         trace.setAgentId(context.getAgentId());
         trace.setUserInput(context.getUserInput());
         trace.setStatus(resolveStatus(plan, success));
@@ -117,6 +118,14 @@ public class TraceServiceImpl implements TraceService {
             return List.of();
         }
         return traceRepository.findRecentByConversation(conversationId, limit);
+    }
+
+    @Override
+    public List<ExecutionTrace> listByChain(String chainId, int limit) {
+        if (!StringUtils.hasText(chainId)) {
+            return List.of();
+        }
+        return traceRepository.findRecentByChain(chainId, limit);
     }
 
     /**

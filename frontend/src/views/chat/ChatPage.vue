@@ -97,6 +97,35 @@
           >
             <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
+          <el-select
+            v-if="collabMode"
+            v-model="secondAgentId"
+            size="small"
+            placeholder="下游 Agent"
+            class="agent-select"
+            :loading="agentLoading"
+          >
+            <el-option
+              v-for="a in agents"
+              :key="a.id"
+              :label="a.name"
+              :value="a.id"
+              :disabled="a.id === selectedAgentId"
+            />
+          </el-select>
+          <el-switch
+            v-model="collabMode"
+            size="small"
+            inline-prompt
+            active-text="协作"
+            inactive-text="单"
+            :disabled="agents.length < 2 || sending"
+            :title="
+              agents.length < 2
+                ? '至少需要两个 Agent 才能协作'
+                : '开启后串行执行：上游 Agent 的输出作为下游 Agent 的输入'
+            "
+          />
           <!-- 列表为空时由用户显式初始化，避免多标签页隐式并发创建重复 Agent -->
           <el-button
             v-if="!agents.length && !agentLoading"
@@ -122,6 +151,7 @@
             </div>
 
             <div class="msg-main">
+              <p v-if="m.agentLabel" class="msg-label">{{ m.agentLabel }}</p>
               <template v-if="m.role === 'assistant'">
                 <div v-if="m.loading" class="bubble assistant">
                   <div class="thinking">
@@ -307,11 +337,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createAgent, getTrace, listAgents } from '@/api'
+import { createAgent, getTrace, listAgents, runChain } from '@/api'
 import { streamRuntimeExecute } from '@/api/stream'
 import { useChatStore } from '@/stores/chat'
 import { planStatusLabel } from '@/utils/planStatus'
-import type { Agent, TraceDetail } from '@/types'
+import type { Agent, ChainResult, ChainStage, TraceDetail } from '@/types'
 import MarkdownView from '@/components/MarkdownView.vue'
 
 const chat = useChatStore()
@@ -336,6 +366,9 @@ const suggestions = [
 const agents = ref<Agent[]>([])
 const agentLoading = ref(false)
 const selectedAgentId = ref<number | null>(null)
+/** 协作模式：开启后按「上游 → 下游」串行执行两个 Agent */
+const collabMode = ref(false)
+const secondAgentId = ref<number | null>(null)
 const draft = ref('')
 /** 正在流式执行的会话 id 列表（按会话互斥，而不是全局互斥） */
 const runningConversations = ref<string[]>([])
@@ -453,6 +486,9 @@ const loadAgents = async () => {
     } else if (agents.value.length) {
       selectedAgentId.value = agents.value[0].id
     }
+    // 下游 Agent 默认取「不是当前这个」的第一个，省一次手动选择
+    const other = agents.value.find((a) => a.id !== selectedAgentId.value)
+    secondAgentId.value = other ? other.id : null
   } catch {
     online.value = false
     ElMessage.error('无法连接后端服务，请确认后端已启动')
@@ -530,6 +566,17 @@ const send = async () => {
   const agentId = selectedAgentId.value
   if (!agentId) {
     ElMessage.warning(online.value ? '未选择 Agent' : '后端未连接，无法执行')
+    return
+  }
+
+  // 协作模式走另一条链路：非流式、两个 Agent 串行，结果按阶段分条展示
+  if (collabMode.value) {
+    const second = secondAgentId.value
+    if (!second || second === agentId) {
+      ElMessage.warning('协作模式需要选择两个不同的 Agent')
+      return
+    }
+    await sendChain(text, agentId, second)
     return
   }
 
@@ -674,8 +721,97 @@ const send = async () => {
   }
 }
 
-onMounted(async () => {
-  await loadAgents()
+/**
+ * 协作模式：两个 Agent 串行执行
+ * <p>
+ * 与单 Agent 的差异：
+ * - 走 /api/orchestration/execute，非流式（阶段结果要等整条链跑完）
+ * - 不传 conversationId：中间输出会被注入成下游的 userInput，
+ *   写进用户会话会把这类合成提示词混入历史，交给后端用 chainId 兜底
+ * - 结果按阶段分成多条消息，每条带「阶段 N · Agent 名」标签
+ */
+async function sendChain(text: string, firstId: number, secondId: number) {
+  const conv = chat.ensureActive(firstId)
+  if (runningConversations.value.includes(conv.id)) return
+  conv.agentId = firstId
+  const convId = conv.id
+
+  chat.addMessage({ role: 'user', content: text })
+  chat.addMessage({ role: 'assistant', content: '', loading: true, stepText: '双 Agent 协作执行中…' })
+  const index = conv.messages.length - 1
+
+  draft.value = ''
+  runningConversations.value = [...runningConversations.value, convId]
+  await resizeInput()
+  scrollToBottom()
+
+  try {
+    const res = await runChain({ agentIds: [firstId, secondId], userInput: text, userId })
+    renderChain(convId, index, res.data.data)
+    online.value = true
+  } catch (e) {
+    // 阶段失败时后端仍回传已执行的阶段，优先展示它，而不是一句笼统的失败
+    const partial = (e as { data?: ChainResult }).data
+    if (partial?.stages?.length) {
+      renderChain(convId, index, partial)
+    } else {
+      const detail = e instanceof Error ? e.message : '协作请求失败'
+      chat.patchMessageIn(convId, index, {
+        content: `协作失败：${detail}`,
+        loading: false,
+        streaming: false,
+        failed: true
+      })
+    }
+  } finally {
+    runningConversations.value = runningConversations.value.filter((id) => id !== convId)
+    chat.persist()
+    if (chat.activeId === convId) scrollToBottom()
+  }
+}
+
+/** 把一条链的阶段铺成消息：第一阶段占用 loading 占位，其余追加在后面 */
+function renderChain(convId: string, index: number, chain: ChainResult) {
+  const stages = chain.stages || []
+  const first = stages[0]
+  if (!first) {
+    chat.patchMessageIn(convId, index, {
+      content: '协作未产生任何阶段',
+      loading: false,
+      streaming: false,
+      failed: true
+    })
+    return
+  }
+
+  chat.patchMessageIn(convId, index, {
+    content: stageText(first),
+    loading: false,
+    streaming: false,
+    failed: !first.success,
+    agentLabel: `阶段 ${first.index + 1} · ${first.agentName}`,
+    traceId: first.traceId,
+    duration: first.durationMs
+  })
+
+  stages.slice(1).forEach((stage) => {
+    chat.appendMessageIn(convId, {
+      role: 'assistant',
+      content: stageText(stage),
+      failed: !stage.success,
+      agentLabel: `阶段 ${stage.index + 1} · ${stage.agentName}`,
+      traceId: stage.traceId,
+      duration: stage.durationMs
+    })
+  })
+}
+
+function stageText(stage: ChainStage): string {
+  if (stage.output) return stage.output
+  return stage.success ? '（该阶段没有文本输出）' : `阶段失败：${stage.errorMessage || '未知原因'}`
+}
+
+onMounted(async () => {  await loadAgents()
   // 优先回到上次打开的会话，避免每次刷新都新建空对话
   chat.restoreActive()
   if (!chat.active) {
@@ -1184,8 +1320,14 @@ onUnmounted(() => {
   }
 }
 
-.msg-foot {
-  display: flex;
+.msg-label {
+  margin: 0 2px 6px;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-foot {  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;

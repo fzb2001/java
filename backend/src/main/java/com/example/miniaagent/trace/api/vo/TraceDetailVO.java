@@ -17,6 +17,7 @@ public class TraceDetailVO {
 
     private String traceId;
     private String conversationId;
+    private String chainId;
     private Long agentId;
     private String userInput;
     private String planId;
@@ -37,6 +38,7 @@ public class TraceDetailVO {
         return TraceDetailVO.builder()
                 .traceId(trace.getTraceId())
                 .conversationId(trace.getConversationId())
+                .chainId(trace.getChainId())
                 .agentId(trace.getAgentId())
                 .userInput(trace.getUserInput())
                 .planId(trace.getPlanId())

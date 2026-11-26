@@ -106,8 +106,7 @@ export interface TraceStep {
   retryCount?: number | null
 }
 
-/** 轨迹详情：对应后端 TraceDetailVO */
-export interface TraceDetail {
+/** 轨迹详情：对应后端 TraceDetailVO */export interface TraceDetail {
   traceId: string
   conversationId?: string | null
   agentId?: number | null
@@ -124,6 +123,29 @@ export interface TraceDetail {
   completionTokens?: number | null
   createTime?: string | null
   steps: TraceStep[]
+}
+
+// ================= 多 Agent 串行协作（M4）=================
+
+/** 协作链中的一个阶段，对应后端 ChainResultVO.StageVO */
+export interface ChainStage {
+  index: number
+  agentId: number
+  agentName: string
+  traceId: string
+  success: boolean
+  output?: string | null
+  errorMessage?: string | null
+  durationMs?: number
+}
+
+/** 一次串行协作的完整结果，对应后端 ChainResultVO */
+export interface ChainResult {
+  chainId: string
+  success: boolean
+  errorMessage?: string | null
+  durationMs: number
+  stages: ChainStage[]
 }
 
 // ================= SSE 流式执行事件 =================

@@ -98,6 +98,21 @@ class TraceControllerTest {
                 .andExpect(jsonPath("$.code").value(400));
     }
 
+    /**
+     * 多 Agent 协作场景按链查询：一个 chainId 下有多条 trace
+     */
+    @Test
+    void list_byChainId_returnsTracesInOrder() throws Exception {
+        when(traceService.listByChain("chain-1", 20)).thenReturn(List.of(trace()));
+
+        mockMvc.perform(get("/api/traces").param("chainId", "chain-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].traceId").value("trace-1"));
+
+        verify(traceService).listByChain("chain-1", 20);
+    }
+
     private TraceDetail detail() {
         ExecutionStep step = new ExecutionStep();
         step.setStepIndex(0);

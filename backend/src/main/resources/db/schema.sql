@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS chat_message (
 CREATE TABLE IF NOT EXISTS execution_trace (
     trace_id          VARCHAR(64)  NOT NULL COMMENT '执行链路ID',
     conversation_id   VARCHAR(64)  DEFAULT NULL COMMENT '会话ID',
+    chain_id          VARCHAR(64)  DEFAULT NULL COMMENT '协作链ID（多 Agent 串行时共享）',
     agent_id          BIGINT       DEFAULT NULL COMMENT 'Agent ID',
     user_input        MEDIUMTEXT   COMMENT '本轮用户输入',
     plan_id           VARCHAR(64)  DEFAULT NULL COMMENT '计划ID',
@@ -56,7 +57,8 @@ CREATE TABLE IF NOT EXISTS execution_trace (
     completion_tokens INT          DEFAULT NULL COMMENT '生成 token（端点不返回时为空）',
     create_time       DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (trace_id),
-    INDEX idx_conv_time (conversation_id, create_time)
+    INDEX idx_conv_time (conversation_id, create_time),
+    INDEX idx_chain_time (chain_id, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='执行轨迹（一次执行一行）';
 
 CREATE TABLE IF NOT EXISTS execution_step (

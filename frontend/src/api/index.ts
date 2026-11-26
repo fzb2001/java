@@ -1,5 +1,12 @@
 import axios from 'axios'
-import type { Agent, AgentPayload, ApiResponse, ChatMessageVO, TraceDetail } from '@/types'
+import type {
+  Agent,
+  AgentPayload,
+  ApiResponse,
+  ChainResult,
+  ChatMessageVO,
+  TraceDetail
+} from '@/types'
 import { API_BASE } from './base'
 
 const instance = axios.create({
@@ -56,3 +63,21 @@ export const listConversationMessages = (conversationId: string, limit = 100) =>
  */
 export const getTrace = (traceId: string) =>
   instance.get<ApiResponse<TraceDetail>>(`/traces/${encodeURIComponent(traceId)}`)
+
+/** 串行协作请求体 */
+export interface ChainExecutePayload {
+  /** 参与协作的 Agent，按执行顺序；省略时后端取库中前两个 */
+  agentIds?: number[]
+  conversationId?: string
+  userInput: string
+  userId?: string
+}
+
+/**
+ * 触发多 Agent 串行协作
+ * <p>
+ * 不传 conversationId：协作链的中间输出会被注入成下游的 userInput，
+ * 写进用户会话会把这类合成提示词混进历史，因此交给后端用 chainId 兜底。
+ */
+export const runChain = (payload: ChainExecutePayload) =>
+  instance.post<ApiResponse<ChainResult>>('/orchestration/execute', payload, { timeout: 240000 })

@@ -68,4 +68,14 @@ public class DatabaseTraceRepository implements TraceRepository {
                 .orderByDesc(ExecutionTrace::getCreateTime)
                 .last("LIMIT " + safeLimit));
     }
+
+    @Override
+    public List<ExecutionTrace> findRecentByChain(String chainId, int limit) {
+        int safeLimit = Math.min(Math.max(limit, 1), MAX_LIMIT);
+        // 链内按时间正序：调用方要的是「先谁后谁」，不是最近优先
+        return traceMapper.selectList(new LambdaQueryWrapper<ExecutionTrace>()
+                .eq(ExecutionTrace::getChainId, chainId)
+                .orderByAsc(ExecutionTrace::getCreateTime)
+                .last("LIMIT " + safeLimit));
+    }
 }

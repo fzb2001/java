@@ -15,6 +15,8 @@ public class TraceSummaryVO {
 
     private String traceId;
     private String conversationId;
+    /** 协作链 ID；单 Agent 执行为 null */
+    private String chainId;
     private String planId;
     private String goal;
     private String status;
@@ -28,6 +30,7 @@ public class TraceSummaryVO {
         return TraceSummaryVO.builder()
                 .traceId(trace.getTraceId())
                 .conversationId(trace.getConversationId())
+                .chainId(trace.getChainId())
                 .planId(trace.getPlanId())
                 .goal(trace.getGoal())
                 .status(trace.getStatus())

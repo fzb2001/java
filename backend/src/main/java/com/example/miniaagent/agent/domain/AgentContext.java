@@ -45,6 +45,14 @@ public class AgentContext {
     private String conversationId;
 
     /**
+     * 协作链 ID
+     * <p>
+     * 多 Agent 串行协作时由编排层注入，同一链上的每个 Agent 各自持有独立的 Context，
+     * 但共享这个 ID，使多条 trace 可以被串起来查看。
+     */
+    private String chainId;
+
+    /**
      * 用户输入内容
      */
     private String userInput;

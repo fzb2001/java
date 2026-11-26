@@ -138,6 +138,11 @@ class AgentRuntimeTraceTest {
         public List<ExecutionTrace> listByConversation(String conversationId, int limit) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public List<ExecutionTrace> listByChain(String chainId, int limit) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static class ThrowingTraceService implements TraceService {
@@ -154,6 +159,11 @@ class AgentRuntimeTraceTest {
 
         @Override
         public List<ExecutionTrace> listByConversation(String conversationId, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ExecutionTrace> listByChain(String chainId, int limit) {
             throw new UnsupportedOperationException();
         }
     }

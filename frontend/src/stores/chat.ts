@@ -29,6 +29,8 @@ export interface ChatMessage {
   modelName?: string | null
   /** 本轮成功执行的工具次数 */
   toolCalls?: number | null
+  /** 多 Agent 协作时的阶段标签，如「阶段 1 · 指标查询Agent」 */
+  agentLabel?: string
   /** 消息时间，ISO-8601 字符串 */
   createTime?: string
 }
@@ -208,7 +210,20 @@ export const useChatStore = defineStore('chat', {
     },
 
     /**
-     * 按会话 ID 更新指定消息
+     * 向指定会话直接追加一条消息
+     * <p>
+     * 与 addMessage 的区别：显式带会话 ID。协作链要跑十几秒，
+     * 期间用户可能切走，结果必须落到发起时的那个会话里。
+     */
+    appendMessageIn(conversationId: string, message: ChatMessage) {
+      const conv = this.conversations.find((c) => c.id === conversationId)
+      if (!conv) return
+      conv.messages.push(message)
+      conv.updatedAt = Date.now()
+      this.persist()
+    },
+
+    /** 按会话 ID 更新指定消息
      * <p>
      * 与 patchMessage 的区别：显式带会话 ID。流式回答要跑十几秒，
      * 期间用户完全可能切到别的会话——按 activeId 写会把结果落到错误的会话里。

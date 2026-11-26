@@ -47,17 +47,27 @@ public class TraceController {
     }
 
     /**
-     * 按会话查询最近的轨迹列表
+     * 查询轨迹列表
+     * <p>
+     * 两种维度二选一：按会话（单 Agent 场景）或按协作链（多 Agent 串行场景）。
      *
      * @param conversationId 会话 ID
+     * @param chainId        协作链 ID
      * @param limit          最多返回条数，默认 20、上限 200
-     * @return 轨迹摘要列表
+     * @return 轨迹摘要列表；按会话查询时倒序，按链查询时正序（执行顺序）
      */
     @GetMapping
-    public R<List<TraceSummaryVO>> list(@RequestParam String conversationId,
+    public R<List<TraceSummaryVO>> list(@RequestParam(required = false) String conversationId,
+                                        @RequestParam(required = false) String chainId,
                                         @RequestParam(defaultValue = "20") int limit) {
+        if (StringUtils.hasText(chainId)) {
+            log.info("查询协作链轨迹: chainId={}, limit={}", chainId, limit);
+            return R.success(traceService.listByChain(chainId, limit).stream()
+                    .map(TraceSummaryVO::from)
+                    .toList());
+        }
         if (!StringUtils.hasText(conversationId)) {
-            throw new BusinessException(400, "conversationId 不能为空");
+            throw new BusinessException(400, "conversationId 与 chainId 至少提供一个");
         }
         log.info("查询会话轨迹列表: conversationId={}, limit={}", conversationId, limit);
         List<TraceSummaryVO> traces = traceService.listByConversation(conversationId, limit)

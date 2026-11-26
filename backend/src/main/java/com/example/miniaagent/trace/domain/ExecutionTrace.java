@@ -33,6 +33,15 @@ public class ExecutionTrace {
     private String conversationId;
 
     /**
+     * 协作链 ID
+     * <p>
+     * 多个 Agent 串行协作时共享同一个值，用于把各自的 trace 串成一条链；
+     * 单 Agent 执行为 null。
+     */
+    @TableField("chain_id")
+    private String chainId;
+
+    /**
      * Agent ID
      */
     @TableField("agent_id")

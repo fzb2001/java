@@ -59,4 +59,13 @@ public interface TraceRepository {
      * @return 轨迹列表，按创建时间倒序
      */
     List<ExecutionTrace> findRecentByConversation(String conversationId, int limit);
+
+    /**
+     * 查询一条协作链的全部轨迹（按创建时间正序，即执行顺序）
+     *
+     * @param chainId 协作链 ID
+     * @param limit   数量上限
+     * @return 轨迹列表
+     */
+    List<ExecutionTrace> findRecentByChain(String chainId, int limit);
 }

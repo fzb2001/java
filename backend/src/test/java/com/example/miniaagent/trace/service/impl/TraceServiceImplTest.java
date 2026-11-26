@@ -51,6 +51,7 @@ class TraceServiceImplTest {
         context = new AgentContext();
         context.setTraceId("trace-1");
         context.setConversationId("conv-1");
+        context.setChainId("chain-1");
         context.setAgentId(7L);
         context.setUserInput("查一下 server-003 的负载");
 
@@ -85,6 +86,7 @@ class TraceServiceImplTest {
         ExecutionTrace trace = traceCaptor.getValue();
         assertEquals("trace-1", trace.getTraceId());
         assertEquals("conv-1", trace.getConversationId());
+        assertEquals("chain-1", trace.getChainId(), "协作链 ID 必须落库，否则多条 trace 串不起来");
         assertEquals(7L, trace.getAgentId());
         assertEquals("plan-1", trace.getPlanId());
         assertEquals("finished", trace.getStatus());
