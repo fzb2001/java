@@ -1,10 +1,20 @@
 package com.example.miniaagent.tool.config;
 
 import com.example.miniaagent.tool.DefaultToolRegistry;
+import com.example.miniaagent.tool.Tool;
 import com.example.miniaagent.tool.demo.AnalyzeMetricTool;
+import com.example.miniaagent.tool.demo.CorrelateEvidenceTool;
 import com.example.miniaagent.tool.demo.GenerateReportTool;
+import com.example.miniaagent.tool.demo.ListAlertsTool;
+import com.example.miniaagent.tool.demo.ListServersTool;
+import com.example.miniaagent.tool.demo.ListServicesTool;
+import com.example.miniaagent.tool.demo.PlanRemediationTool;
+import com.example.miniaagent.tool.demo.QueryLogsTool;
 import com.example.miniaagent.tool.demo.QueryMetricDeepTool;
 import com.example.miniaagent.tool.demo.QueryMetricTool;
+import com.example.miniaagent.tool.demo.QueryMetricTrendTool;
+import com.example.miniaagent.tool.demo.QueryServiceStatusTool;
+import com.example.miniaagent.tool.demo.TraceRequestTool;
 import com.example.miniaagent.tool.model.Capability;
 import com.example.miniaagent.tool.model.CapabilityMetadata;
 import jakarta.annotation.PostConstruct;
@@ -18,11 +28,18 @@ import org.springframework.context.annotation.Configuration;
  * 由开发人员在此定义 Capability、Tool 及其 Metadata，并注册到 Tool Registry。
  * 接口已抽象为 Tool Registration，未来若需要自动发现可另起实现。
  * <p>
- * 本配置注册"服务器指标分析"（metric-analysis）能力域，其下包含四个 Tool：
- * - QueryMetricTool（QUERY_METRIC）：基础版，CPU / 内存 / 磁盘
- * - QueryMetricDeepTool（QUERY_METRIC_DEEP）：深度版，额外含负载 / 网络 / 进程数 / 采样
- * - AnalyzeMetricTool（ANALYZE_METRIC）：分析异常原因
- * - GenerateReportTool（GENERATE_REPORT）：生成报告
+ * 注册四个能力域、共十三个 Tool：
+ * <ul>
+ *   <li><b>metric-analysis</b>（机器视角的资源指标）：QUERY_METRIC / QUERY_METRIC_DEEP /
+ *       QUERY_METRIC_TREND / ANALYZE_METRIC / GENERATE_REPORT</li>
+ *   <li><b>service-topology</b>（业务视角的服务与依赖）：LIST_SERVERS / LIST_SERVICES / QUERY_SERVICE_STATUS</li>
+ *   <li><b>observability</b>（事后取证）：QUERY_LOGS / LIST_ALERTS / TRACE_REQUEST</li>
+ *   <li><b>ops-diagnosis</b>（收口判断）：CORRELATE_EVIDENCE / PLAN_REMEDIATION</li>
+ * </ul>
+ * <p>
+ * <b>为什么能力域按「视角」而不是按「技术栈」划分</b>：Capability 的意义是让选择器在同类工具里挑实现，
+ * 而排查时真正需要区分的是「我在看机器、看服务，还是看请求」——这三个视角各自有独立的候选集，
+ * 混在一起会让选择器在「查日志还是查指标」这种本应由 Planner 决定的问题上做二次猜测。
  * <p>
  * <b>为什么两个查询版本是不同 action</b>：曾经它们共用 QUERY_METRIC，目录会把两者折叠成
  * 一条描述，深度版的名字与适用场景对规划模型不可见（ADR-010）。拆开后规划模型能直接
@@ -40,20 +57,51 @@ public class ToolRegistryConfig {
      */
     @PostConstruct
     public void registerDefaultCapabilities() {
-        Capability metricAnalysis = new Capability();
-        metricAnalysis.setMetadata(CapabilityMetadata.builder()
-                .capabilityId("metric-analysis")
-                .name("服务器指标分析")
-                .description("查询服务器运行指标、分析异常原因并生成文本报告")
-                .type("METRIC_ANALYSIS")
+        toolRegistry.registerCapability(capability("metric-analysis", "服务器指标分析",
+                "查询资源指标、判断阈值异常、看趋势，并产出文本报告", "METRIC_ANALYSIS",
+                new QueryMetricTool(),
+                new QueryMetricDeepTool(),
+                new QueryMetricTrendTool(),
+                new AnalyzeMetricTool(),
+                new GenerateReportTool()));
+
+        toolRegistry.registerCapability(capability("service-topology", "服务拓扑",
+                "维护机器与业务的映射：哪个服务部署在哪台机器、依赖谁、当前是否可用", "SERVICE_TOPOLOGY",
+                new ListServersTool(),
+                new ListServicesTool(),
+                new QueryServiceStatusTool()));
+
+        toolRegistry.registerCapability(capability("observability", "可观测取证",
+                "从日志、告警、链路里取事后证据，回答具体报了什么错、慢在哪一段", "OBSERVABILITY",
+                new QueryLogsTool(),
+                new ListAlertsTool(),
+                new TraceRequestTool()));
+
+        toolRegistry.registerCapability(capability("ops-diagnosis", "运维诊断",
+                "把多源证据关联成根因排序，并据此产出可审批的处置方案", "OPS_DIAGNOSIS",
+                new CorrelateEvidenceTool(),
+                new PlanRemediationTool()));
+
+        log.info("ToolRegistryConfig: default capabilities registered, capabilities={}, tools={}",
+                toolRegistry.getCapabilities().size(),
+                toolRegistry.getCapabilities().stream().mapToInt(c -> c.getTools().size()).sum());
+    }
+
+    /**
+     * 组装一个能力域
+     */
+    private Capability capability(String capabilityId, String name, String description, String type,
+                                  Tool... tools) {
+        Capability capability = new Capability();
+        capability.setMetadata(CapabilityMetadata.builder()
+                .capabilityId(capabilityId)
+                .name(name)
+                .description(description)
+                .type(type)
                 .build());
-
-        metricAnalysis.addTool(new QueryMetricTool());
-        metricAnalysis.addTool(new QueryMetricDeepTool());
-        metricAnalysis.addTool(new AnalyzeMetricTool());
-        metricAnalysis.addTool(new GenerateReportTool());
-
-        toolRegistry.registerCapability(metricAnalysis);
-        log.info("ToolRegistryConfig: default capabilities registered");
+        for (Tool tool : tools) {
+            capability.addTool(tool);
+        }
+        return capability;
     }
 }

@@ -11,9 +11,9 @@
 | V1 | Runtime / Lifecycle / Pipeline、两阶段 Tool 解析、事件总线 | 完成 |
 | V1.1 | 节点模式与计划模式收敛、LLM Planner、LLM Tool 选择器 | 完成 |
 | V2 · M1 | Memory：N 轮窗口 + 消息落库 + 注入提示词 | 完成 |
-| V2 · M2 | Trace：轨迹落库 + 查询 API | 进行中 |
-| V2 · M3 | Reflection：失败后判重试 / 换工具 / 放弃 | 未开始 |
-| V2 · M4 | Multi-Agent：两个 Agent 串行协作 | 未开始 |
+| V2 · M2 | Trace：轨迹落库 + 查询 API + 前端时间线 | 完成 |
+| V2 · M3 | Reflection：失败后判重试 / 换工具 / 放弃 | 完成 |
+| V2 · M4 | Multi-Agent：两个 Agent 串行协作 | 完成 |
 
 里程碑定义见 [docs/PRD.md](docs/PRD.md)。
 
@@ -91,8 +91,11 @@ backend/src/main/java/com/example/miniaagent/
 ├─ runtime/     执行链：Runtime、Lifecycle、Pipeline 与节点、SSE 入口
 ├─ planner/     Planner 端口、ExecutionPlan 领域模型、PlannerNode
 ├─ llm/         OpenAI 兼容客户端、LlmPlanner、LlmToolSelector、SSE 解析
-├─ tool/        Capability / Tool 注册与选择、4 个 demo 工具
+├─ tool/        Capability / Tool 注册与选择、4 个能力域 13 个 demo 工具
 ├─ memory/      会话与消息持久化、窗口加载与落库节点
+├─ trace/       执行轨迹落库与查询（汇总 + 步骤）
+├─ reflection/  失败后判定重试 / 换工具 / 放弃
+├─ orchestration/ 多 Agent 串行协作
 ├─ event/       领域事件总线（为可观测与后续协作预留）
 └─ common/      统一响应 R、全局异常处理、CORS、MDC
 
@@ -116,9 +119,10 @@ frontend/src/
 
 ## 已知限制
 
-- 工具是 demo 级 mock：`MetricFixtures` 里硬编码 server-001/002/003 的指标，没有真实采集
+- 工具是 demo 级 mock：`MetricFixtures` / `OpsFixtures` 硬编码 4 台机器与 1 个固定故障剧本，没有真实采集
+- 排查依赖单次规划：计划读不到上一步返回值，因此没有「先看清单再决定查哪台」的自适应排查
 - 测试全部是单元测试与 standalone MockMvc，**没有 `@SpringBootTest`**，也没有 MySQL 集成测试
-- Trace 与 Reflection 均已落地：消息脚注的 trace 可点开查看步骤时间线（含选择理由、耗时、反思结论、入参出参）
+- 轨迹只追加不清理，暂无归档策略
 - 多 Agent 只支持串行（≤5 个阶段），职责区分依赖提示词，没有 action 级权限；阶段间只传文本
 - Reflection 只在步骤失败时介入（重试 / 换工具 / 放弃，整条执行最多 1 次），
   不做「结果是否充分」的成功路径评审

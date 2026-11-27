@@ -255,6 +255,11 @@ public class LlmPlanner implements Planner {
                    · 只要数据 → 1 步（一个查询 action）
                    · 要“有没有问题 / 什么原因” → 查询 + 分析，2 步
                    · 要“报告 / 完整结论 / 书面材料” → 查询 + 分析 + 生成报告，3 步
+                   · 要“排查原因 / 为什么变慢 / 到底哪里有问题” → 先定位服务，再取链路、日志、趋势，
+                     最后用 CORRELATE_EVIDENCE 收口，共 4-6 步。不要只查一份指标就下结论：
+                     链路能看出耗时集中在哪一段，日志能看出具体报了什么错，趋势能看出是在恶化还是偶发。
+                   · 要“怎么处理 / 给个方案 / 先做什么 / 要不要扩容” → 定位根因后再加 PLAN_REMEDIATION，共 5-7 步。
+                   · 既要“完整报告”又要“处置方案” → 再加 GENERATE_REPORT，共 6-8 步。
                    · 上限 8 步。不要为了走完整条链路而生成用户没要求的步骤。
                 3. inputMapping 的键必须是该 action「输入参数」里列出的名字，不能翻译成中文，不能自造。
                 4. inputMapping 的值二选一：
@@ -265,6 +270,16 @@ public class LlmPlanner implements Planner {
                    不要写 "$.serverId"，那样取不到值并会悄悄退回默认服务器。
                 6. 第一步通常不需要 inputMapping。
                 7. outputKey 用英文小驼峰，且在同一计划内不重复。
+                8. 计划是一次性生成的，过程中读不到上一步的返回值。因此不存在“先看清单再决定查哪台”的步骤：
+                   需要机器或服务名时，用用户已给出的名字，或用你在计划里直接写定的字面量。
+                9. CORRELATE_EVIDENCE 之前必须至少有 2 类证据，且都用 $.outputKey 引用：
+                   · 每个证据参数只能传对应 action 的输出（traces 传 TRACE_REQUEST、logs 传 QUERY_LOGS、
+                     trend 传 QUERY_METRIC_TREND、alerts 传 LIST_ALERTS、serviceStatus 传 QUERY_SERVICE_STATUS），
+                     传错类型的参数会被工具拒收，等于这一步白跑。
+                   · 应用侧日志放 logs，依赖方（数据库/缓存）日志放 dependencyLogs，不要混在同一个参数里。
+                   · 计划里没有 TRACE_REQUEST 或 QUERY_LOGS 步骤时，不要生成 PLAN_REMEDIATION：
+                     没有证据支撑的处置方案只能靠猜。
+                   · PLAN_REMEDIATION 的 rootCause 必须引用 CORRELATE_EVIDENCE 的输出，不要自己编 causeId。
 
                 【五、示例】
                 示例一（用户：“你好”）
@@ -275,6 +290,9 @@ public class LlmPlanner implements Planner {
 
                 示例三（用户：“全面体检 server-001，然后出一份报告”）
                 {"name":"服务器全面体检","goal":"读取 server-001 全量指标、分析异常并生成报告","steps":[{"name":"查询全量指标","action":"QUERY_METRIC_DEEP","inputMapping":{"serverId":"server-001"},"outputKey":"serverMetrics"},{"name":"分析指标","action":"ANALYZE_METRIC","inputMapping":{"metrics":"$.serverMetrics"},"outputKey":"analysisResult"},{"name":"生成报告","action":"GENERATE_REPORT","inputMapping":{"metrics":"$.serverMetrics","analysis":"$.analysisResult"},"outputKey":"report"}]}
+
+                示例四（用户：“订单服务最近特别慢，帮我查一下到底为什么，要不要处理”）
+                {"name":"订单服务性能排查","goal":"定位订单服务变慢的主因、排除无关告警并给出处置方案","steps":[{"name":"查询服务运行态","action":"QUERY_SERVICE_STATUS","inputMapping":{"service":"order-service"},"outputKey":"serviceStatus"},{"name":"查链路耗时分布","action":"TRACE_REQUEST","inputMapping":{"service":"order-service"},"outputKey":"traces"},{"name":"查应用日志","action":"QUERY_LOGS","inputMapping":{"target":"order-service","level":"ERROR"},"outputKey":"appLogs"},{"name":"查依赖方日志","action":"QUERY_LOGS","inputMapping":{"target":"mysql-primary","level":"WARN"},"outputKey":"dbLogs"},{"name":"查数据库指标趋势","action":"QUERY_METRIC_TREND","inputMapping":{"serverId":"mysql-primary","windowMinutes":"60"},"outputKey":"dbTrend"},{"name":"关联证据定位根因","action":"CORRELATE_EVIDENCE","inputMapping":{"traces":"$.traces","logs":"$.appLogs","dependencyLogs":"$.dbLogs","trend":"$.dbTrend","serviceStatus":"$.serviceStatus"},"outputKey":"correlation"},{"name":"生成处置方案","action":"PLAN_REMEDIATION","inputMapping":{"rootCause":"$.correlation","serviceStatus":"$.serviceStatus"},"outputKey":"remediation"}]}
 
                 最后确认一次：只有“答案不需要这台机器的实时数据”时才写 "steps":[]；
                 只要有一处需要数据，就必须生成步骤。

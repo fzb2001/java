@@ -158,6 +158,33 @@ class PromptContractTest {
         assertTrue(prompt.contains("生成报告，3 步"));
     }
 
+    /**
+     * 扩容到 13 个 action 后，提示词必须教模型「排查类问题要串多步」，
+     * 否则模型仍会停在「查询 + 分析」两步，新增的取证与诊断工具永远不会被选中。
+     */
+    @Test
+    void rules_describeMultiStepTroubleshooting() {
+        String prompt = captureSystemPrompt();
+
+        assertTrue(prompt.contains("CORRELATE_EVIDENCE"), "关联动作必须出现在规则里");
+        assertTrue(prompt.contains("4-6 步"), "排查类问题的步数区间要写出来");
+        assertTrue(prompt.contains("依赖方"), "要说明应用日志与依赖方日志分开放");
+        assertTrue(prompt.contains("计划是一次性生成的"), "必须提醒模型读不到上一步返回值，避免写出无法执行的引用");
+    }
+
+    /**
+     * 复杂排查必须有一个可照抄的完整正例：13 个动作只靠规则描述，小模型很难自己拼出正确链路
+     */
+    @Test
+    void examples_includeFullTroubleshootingChain() {
+        String prompt = captureSystemPrompt();
+
+        assertTrue(prompt.contains("示例四"), "缺少复杂排查示例");
+        assertTrue(prompt.contains("TRACE_REQUEST"), "示例要展示链路取证");
+        assertTrue(prompt.contains("PLAN_REMEDIATION"), "示例要展示处置方案收口");
+        assertTrue(prompt.contains("\"logs\":\"$.appLogs\""), "示例要演示证据参数用 $.outputKey 引用");
+    }
+
     private LlmProperties properties() {
         LlmProperties properties = new LlmProperties();
         properties.setEnabled(true);

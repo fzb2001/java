@@ -95,7 +95,8 @@ class ToolActionCatalogTest {
     void deepQuery_isIndependentAndDoesNotLeakIntoBasic() {
         Map<String, ActionDescriptor> byAction = indexByAction();
 
-        assertEquals(4, byAction.size(), "两个查询版本必须是独立 action");
+        assertEquals(13, byAction.size(),
+                "四个能力域共 13 个 action：指标 5、拓扑 3、取证 3、诊断 2");
 
         ActionDescriptor basic = byAction.get("QUERY_METRIC");
         ActionDescriptor deep = byAction.get("QUERY_METRIC_DEEP");
@@ -106,5 +107,34 @@ class ToolActionCatalogTest {
         assertTrue(deep.provides().contains("load1"));
         assertFalse(basic.provides().contains("load1"), "基础版不能宣称返回深度版独有字段");
         assertFalse(basic.provides().contains("networkIn"));
+    }
+
+    /**
+     * 排查链路所需的 action 必须全部可见：模型看不到的动作等于不存在
+     */
+    @Test
+    void troubleshootingActions_areAllVisible() {
+        Map<String, ActionDescriptor> byAction = indexByAction();
+
+        for (String action : List.of("TRACE_REQUEST", "QUERY_LOGS", "LIST_ALERTS",
+                "QUERY_SERVICE_STATUS", "QUERY_METRIC_TREND",
+                "CORRELATE_EVIDENCE", "PLAN_REMEDIATION")) {
+            assertNotNull(byAction.get(action), action + " 未出现在 action 清单里");
+        }
+    }
+
+    /**
+     * 诊断类动作的参数必须是结构型（Object），否则模型会尝试写字面量
+     */
+    @Test
+    void diagnosisActions_requireObjectEvidenceParams() {
+        ActionDescriptor correlate = indexByAction().get("CORRELATE_EVIDENCE");
+
+        assertNotNull(correlate);
+        assertTrue(correlate.hasInputContract(), "关联动作没有参数就等于没有证据入口");
+        for (ToolParameter param : correlate.inputParams().values()) {
+            assertEquals("Object", param.type(), param.name() + " 应为 Object：证据必须用 $.outputKey 引用");
+            assertFalse(param.scalar(), param.name() + " 不应允许字面量");
+        }
     }
 }

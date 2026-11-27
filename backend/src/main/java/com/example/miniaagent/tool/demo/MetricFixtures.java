@@ -40,6 +40,13 @@ final class MetricFixtures {
                 result.put("disk", 76);
                 result.put("status", "WARNING");
             }
+            case "server-004" -> {
+                result.put("hostname", "cache-server-004");
+                result.put("cpu", 23);
+                result.put("mem", 44);
+                result.put("disk", 31);
+                result.put("status", "NORMAL");
+            }
             default -> {
                 result.put("hostname", "web-server-001");
                 result.put("cpu", 95);
@@ -74,6 +81,14 @@ final class MetricFixtures {
                 result.put("networkOut", 95);
                 result.put("processCount", 210);
                 result.put("recentSamples", List.of(66, 69, 71));
+            }
+            case "server-004" -> {
+                result.put("load1", 0.4D);
+                result.put("load5", 0.5D);
+                result.put("networkIn", 60);
+                result.put("networkOut", 45);
+                result.put("processCount", 88);
+                result.put("recentSamples", List.of(22, 23, 23));
             }
             default -> {
                 result.put("load1", 6.8D);

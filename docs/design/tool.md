@@ -1,6 +1,6 @@
 # Tool 模块设计
 
-> 最后校对：2026-11-18 · 与代码冲突时以代码为准
+> 最后校对：2026-11-27 · 与代码冲突时以代码为准
 
 ## 1. 职责与边界
 
@@ -18,11 +18,23 @@ Tool 模块回答一个问题：**Planner 说"要查指标"，Runtime 怎么找�
 ## 2. 两级模型
 
 ```
-Capability（能力域）           Tool（具体实现）
-metric-analysis        ├─ QueryMetricTool        QUERY_METRIC
-                       ├─ QueryMetricDeepTool    QUERY_METRIC_DEEP
-                       ├─ AnalyzeMetricTool      ANALYZE_METRIC
-                       └─ GenerateReportTool     GENERATE_REPORT
+Capability（能力域）        Tool（具体实现）                       Action
+metric-analysis        ├─ QueryMetricTool              QUERY_METRIC
+                       ├─ QueryMetricDeepTool          QUERY_METRIC_DEEP
+                       ├─ QueryMetricTrendTool         QUERY_METRIC_TREND
+                       ├─ AnalyzeMetricTool            ANALYZE_METRIC
+                       └─ GenerateReportTool           GENERATE_REPORT
+
+service-topology       ├─ ListServersTool              LIST_SERVERS
+                       ├─ ListServicesTool             LIST_SERVICES
+                       └─ QueryServiceStatusTool       QUERY_SERVICE_STATUS
+
+observability          ├─ QueryLogsTool                QUERY_LOGS
+                       ├─ ListAlertsTool               LIST_ALERTS
+                       └─ TraceRequestTool             TRACE_REQUEST
+
+ops-diagnosis          ├─ CorrelateEvidenceTool        CORRELATE_EVIDENCE
+                       └─ PlanRemediationTool          PLAN_REMEDIATION
 ```
 
 - `Capability` 是**管理单位**，一个能力域下有 1..N 个可互换或互补的实现
@@ -31,6 +43,20 @@ metric-analysis        ├─ QueryMetricTool        QUERY_METRIC
 
 为什么要分两级：新增一个"更快的查询实现"不需要改计划格式，也不需要让模型重新学习；
 模型视角只有 action，实现替换对它是透明的。
+
+**能力域按「视角」划分，不是按技术栈**：metric 是机器视角、topology 是服务视角、
+observability 是请求视角、diagnosis 是收口判断。这样每个 action 的候选集天然收敛到 1 个，
+选择器走 single 短路——把"该查日志还是查指标"留给 Planner，而不是让选择器拿一句话去猜。
+
+### 演示数据的一致性约束
+
+`OpsFixtures` 与 `MetricFixtures` 共用同一套机器编号与数值，四个数据源指向**同一个故障剧本**
+（order-service 变慢 → 依赖的 mysql-primary 缺索引全表扫描 → 内存/buffer pool 被推高）。
+
+这是多步诊断能成立的前提：只要有一处数值自相矛盾，`CORRELATE_EVIDENCE` 就会把矛盾当成新证据，
+输出看起来合理但完全错误的根因。数据里还刻意留了一条干扰项（server-001 CPU 95% 来自导出批处理），
+用来检验工具链是在"定位"还是在"附和"。
+
 
 ## 3. 执行期两阶段解析
 
@@ -73,7 +99,14 @@ action
 
 ## 6. 已知限制
 
-- 四个工具都是 demo 级：`MetricFixtures` 里硬编码 server-001/002/003，没有真实采集
+- 十三个工具都是 demo 级：`MetricFixtures` / `OpsFixtures` 里硬编码 4 台机器与 1 个故障剧本，
+  没有真实采集、没有接入监控系统
+- **排查依赖单次规划**：计划是一次性生成的，读不到上一步的返回值，
+  因此不存在"先看清单再决定查哪台"的自适应排查；工具因此接受服务名与 serverId 两种标识，
+  以降低对静态映射的依赖
+- `CORRELATE_EVIDENCE` 的根因判定是规则式（关键词 + 字段特征 + 加权），不是学习出来的模型；
+  证据类型不符会被拒收（见 `ignoredInputs`），但仍无法判断证据本身是否可信
+- `PLAN_REMEDIATION` 只产出待审批的 dry-run 方案，不执行任何变更
 - 注册是编译期写死的，没有自动发现、没有 MCP 接入（PRD 明确不做）
 - 工具无独立超时控制，依赖 LLM / HTTP 层超时
 
