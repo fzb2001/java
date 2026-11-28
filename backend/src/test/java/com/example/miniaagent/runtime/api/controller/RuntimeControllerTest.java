@@ -1,16 +1,21 @@
 package com.example.miniaagent.runtime.api.controller;
 
 import com.example.miniaagent.agent.domain.Agent;
+import com.example.miniaagent.agent.service.AgentAccessGuard;
 import com.example.miniaagent.agent.service.AgentService;
 import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.exception.GlobalExceptionHandler;
 import com.example.miniaagent.common.response.R;
+import com.example.miniaagent.memory.service.ConversationAccessGuard;
+import com.example.miniaagent.memory.service.MemoryService;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.core.AgentRuntime;
 import com.example.miniaagent.runtime.support.RealRuntimeFixture;
+import com.example.miniaagent.support.TestUsers;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -24,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -38,6 +45,7 @@ class RuntimeControllerTest {
 
     private AgentService agentService;
     private AgentRuntime agentRuntime;
+    private MemoryService memoryService;
     private RuntimeController controller;
     private MockMvc mockMvc;
 
@@ -45,7 +53,12 @@ class RuntimeControllerTest {
     void setUp() {
         agentService = mock(AgentService.class);
         agentRuntime = mock(AgentRuntime.class);
-        controller = new RuntimeController(agentService, agentRuntime);
+        memoryService = mock(MemoryService.class);
+        controller = new RuntimeController(new AgentAccessGuard(agentService),
+                new ConversationAccessGuard(memoryService), agentRuntime);
+        // 会话存在且属于当前用户；未单独声明的用例按可访问处理
+        when(memoryService.isAccessibleBy(any(), any())).thenReturn(true);
+        TestUsers.loginAsAlice();
 
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
@@ -54,6 +67,11 @@ class RuntimeControllerTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setValidator(validator)
                 .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        TestUsers.logout();
     }
 
     @Test
@@ -107,6 +125,32 @@ class RuntimeControllerTest {
     }
 
     @Test
+    void otherUsersPrivateAgent_isRejectedBeforeExecution() {
+        Agent others = agent();
+        others.setOwnerId(TestUsers.BOB.id());
+        when(agentService.getById(1L)).thenReturn(others);
+
+        BusinessException e = assertThrows(BusinessException.class, () -> controller.execute(request()));
+
+        assertEquals(404, e.getHttpStatus());
+        verify(agentRuntime, never()).execute(any(), any());
+    }
+
+    @Test
+    void conversationOwnedByOthers_isRejected() {
+        when(agentService.getById(1L)).thenReturn(agent());
+        when(memoryService.isAccessibleBy("conv-1", String.valueOf(TestUsers.ALICE.id())))
+                .thenReturn(false);
+
+        BusinessException e = assertThrows(BusinessException.class, () -> controller.execute(request()));
+
+        assertEquals(404, e.getHttpStatus());
+        assertEquals("会话不存在", e.getMessage());
+        // 关键点：不能先跑起来再发现会话不可访问——历史已经泄露给模型了
+        verify(agentRuntime, never()).execute(any(), any());
+    }
+
+    @Test
     void missingAgentId_returnsBadRequest() throws Exception {
         mockMvc.perform(post("/api/runtime/execute")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -120,7 +164,8 @@ class RuntimeControllerTest {
     void failedExecution_endToEnd_returnsFailureProtocol() {
         // 回归：真实 Runtime 链路（空 ToolRegistry 触发 Fail-Fast）必须在 Controller 层体现失败
         AgentRuntime realRuntime = new RealRuntimeFixture().runtime();
-        RuntimeController realController = new RuntimeController(agentService, realRuntime);
+        RuntimeController realController = new RuntimeController(new AgentAccessGuard(agentService),
+                new ConversationAccessGuard(memoryService), realRuntime);
         when(agentService.getById(1L)).thenReturn(agent());
 
         R<RuntimeResult> response = realController.execute(request());

@@ -39,17 +39,19 @@ public interface TraceService {
      * 查询某会话最近的轨迹列表（不含步骤）
      *
      * @param conversationId 会话 ID
+     * @param userId         归属过滤；null 表示不限制（管理员）
      * @param limit          数量上限
      * @return 轨迹列表，按创建时间倒序
      */
-    List<ExecutionTrace> listByConversation(String conversationId, int limit);
+    List<ExecutionTrace> listByConversation(String conversationId, String userId, int limit);
 
     /**
      * 查询一条协作链的全部轨迹（按执行顺序）
      *
      * @param chainId 协作链 ID
+     * @param userId  归属过滤；null 表示不限制（管理员）
      * @param limit   数量上限
      * @return 轨迹列表
      */
-    List<ExecutionTrace> listByChain(String chainId, int limit);
+    List<ExecutionTrace> listByChain(String chainId, String userId, int limit);
 }

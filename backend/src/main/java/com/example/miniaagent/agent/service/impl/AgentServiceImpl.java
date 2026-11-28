@@ -56,6 +56,12 @@ public class AgentServiceImpl implements AgentService {
     }
 
     @Override
+    public List<Agent> listVisibleTo(Long ownerId) {
+        log.debug("查询用户可见 Agent: ownerId={}", ownerId);
+        return agentRepository.findVisibleTo(ownerId);
+    }
+
+    @Override
     @Transactional
     public Agent update(Agent agent) {
         log.info("更新 Agent: id={}", agent.getId());

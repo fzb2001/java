@@ -3,6 +3,8 @@ package com.example.miniaagent.orchestration.service.impl;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
 import com.example.miniaagent.agent.service.AgentService;
+import com.example.miniaagent.auth.UserContext;
+import com.example.miniaagent.auth.UserPrincipal;
 import com.example.miniaagent.common.enums.State;
 import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.orchestration.domain.ChainResult;
@@ -18,7 +20,9 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Agent 串行协作实现
@@ -147,16 +151,25 @@ public class AgentChainServiceImpl implements AgentChainService {
     }
 
     /**
-     * 指定了 agentIds 就按给定顺序；没指定则取库里前两个，便于演示直接跑通
+     * 指定了 agentIds 就按给定顺序；没指定则取当前用户可见的前两个，便于演示直接跑通
+     * <p>
+     * 可见范围在这里再校验一次，而不是只依赖 Controller：
+     * 协作链是「拿别人 ID 就能拼」的典型入口，多一层校验的成本很低。
      */
     private List<Agent> resolveAgents(List<Long> agentIds) {
+        UserPrincipal principal = UserContext.current();
+        // null 表示「没有登录态」（直接调用 Service 的单测 / 内部任务），此时退回按 ID 取，
+        // 权限边界由 HTTP 入口保证；有登录态时严格按可见范围过滤。
+        List<Agent> visible = principal == null ? null
+                : (principal.isAdmin() ? agentService.list() : agentService.listVisibleTo(principal.id()));
+
         if (agentIds == null || agentIds.isEmpty()) {
-            List<Agent> all = agentService.list();
-            if (all.size() < MIN_AGENTS) {
+            List<Agent> pool = visible != null ? visible : agentService.list();
+            if (pool.size() < MIN_AGENTS) {
                 throw new BusinessException(400,
-                        "串行协作至少需要两个 Agent，当前只有 " + all.size() + " 个，请先创建");
+                        "串行协作至少需要两个 Agent，当前可见 " + pool.size() + " 个，请先创建");
             }
-            return List.copyOf(all.subList(0, MIN_AGENTS));
+            return List.copyOf(pool.subList(0, MIN_AGENTS));
         }
         if (agentIds.size() < MIN_AGENTS) {
             throw new BusinessException(400, "agentIds 至少包含两个 Agent");
@@ -164,10 +177,15 @@ public class AgentChainServiceImpl implements AgentChainService {
         if (agentIds.size() > MAX_STAGES) {
             throw new BusinessException(400, "串行协作最多 " + MAX_STAGES + " 个 Agent");
         }
+
+        Map<Long, Agent> visibleById = visible == null ? Map.of() : visible.stream()
+                .collect(Collectors.toMap(Agent::getId, agent -> agent, (a, b) -> a));
+
         List<Agent> agents = new ArrayList<>(agentIds.size());
         for (Long id : agentIds) {
-            Agent agent = agentService.getById(id);
+            Agent agent = visible == null ? agentService.getById(id) : visibleById.get(id);
             if (agent == null) {
+                // 不区分「不存在」与「无权」：两者的对外表现应当一致
                 throw new BusinessException(404, "Agent 不存在: " + id);
             }
             agents.add(agent);

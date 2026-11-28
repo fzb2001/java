@@ -58,4 +58,18 @@ public interface MemoryService {
      * @return 消息列表；会话 ID 为空或会话不存在时返回空列表
      */
     List<ChatMessage> listMessages(String conversationId, int limit);
+
+    /**
+     * 判断会话能否被指定用户访问
+     * <p>
+     * 会话不存在时返回 true：前端先用 UUID 开会话、首条消息才落库，
+     * 这个窗口期里「查不到」是正常状态，不应当当成越权。
+     * 会话存在但 {@code user_id} 为空（登录体系上线前的历史数据）时返回 false，
+     * 只有管理员能看到。
+     *
+     * @param conversationId 会话 ID
+     * @param userId         当前用户 ID
+     * @return 可访问返回 true
+     */
+    boolean isAccessibleBy(String conversationId, String userId);
 }

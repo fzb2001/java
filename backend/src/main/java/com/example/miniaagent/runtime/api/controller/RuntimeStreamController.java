@@ -2,9 +2,10 @@ package com.example.miniaagent.runtime.api.controller;
 
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
-import com.example.miniaagent.agent.service.AgentService;
+import com.example.miniaagent.agent.service.AgentAccessGuard;
+import com.example.miniaagent.auth.UserContext;
 import com.example.miniaagent.common.enums.State;
-import com.example.miniaagent.common.exception.BusinessException;
+import com.example.miniaagent.memory.service.ConversationAccessGuard;
 import com.example.miniaagent.runtime.api.config.RuntimeStreamConfig;
 import com.example.miniaagent.runtime.api.config.RuntimeStreamProperties;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
@@ -50,19 +51,22 @@ import java.util.concurrent.RejectedExecutionException;
 @RequestMapping("/api/runtime")
 public class RuntimeStreamController {
 
-    private final AgentService agentService;
+    private final AgentAccessGuard accessGuard;
+    private final ConversationAccessGuard conversationGuard;
     private final RuntimeStreamRunner runner;
     private final RuntimeStreamProperties streamProperties;
     private final StreamSinkFactory sinkFactory;
     private final Executor executor;
 
-    public RuntimeStreamController(AgentService agentService,
+    public RuntimeStreamController(AgentAccessGuard accessGuard,
+                                   ConversationAccessGuard conversationGuard,
                                    AgentRuntime agentRuntime,
                                    ObjectMapper objectMapper,
                                    RuntimeStreamProperties streamProperties,
                                    StreamSinkFactory sinkFactory,
                                    @Qualifier(RuntimeStreamConfig.STREAM_EXECUTOR) Executor executor) {
-        this.agentService = agentService;
+        this.accessGuard = accessGuard;
+        this.conversationGuard = conversationGuard;
         this.runner = new RuntimeStreamRunner(agentRuntime, objectMapper);
         this.streamProperties = streamProperties;
         this.sinkFactory = sinkFactory;
@@ -81,11 +85,8 @@ public class RuntimeStreamController {
         log.info("Received stream request: agentId={}, conversationId={}",
                 request.getAgentId(), request.getConversationId());
 
-        Agent agent = agentService.getById(request.getAgentId());
-        if (agent == null) {
-            // 与同步接口同一错误协议：进流之前就失败，直接走全局异常处理器返回 JSON + 404
-            throw new BusinessException(404, "Agent 不存在");
-        }
+        Agent agent = accessGuard.requireUsable(request.getAgentId());
+        conversationGuard.requireAccessible(request.getConversationId());
 
         // 中间层（nginx / 网关）默认会缓冲响应体，会把「逐字」攒成一整块发出来
         response.setHeader("Cache-Control", "no-cache, no-transform");
@@ -134,7 +135,7 @@ public class RuntimeStreamController {
         context.setVariables(request.getVariables());
         context.setState(State.CREATED);
         context.setAgentId(agent.getId());
-        context.setUserId(request.getUserId());
+        context.setUserId(UserContext.requireUserId());
         context.setTraceId(UUID.randomUUID().toString());
         context.setSource(request.getSource() != null ? request.getSource() : "WEB");
         return context;

@@ -12,6 +12,38 @@ export interface ApiResponse<T = unknown> {
   data: T
 }
 
+/** 对应后端 UserVO；不含 passwordHash（后端 VO 里根本没有这个字段） */
+export interface AuthUser {
+  id: number
+  username: string
+  nickname?: string | null
+  role: 'ADMIN' | 'USER'
+  createTime?: string | null
+  lastLoginTime?: string | null
+}
+
+/** 对应后端 LoginVO：登录与注册都返回这个结构 */
+export interface LoginResult {
+  token: string
+  tokenType: string
+  /** 过期时间（毫秒时间戳） */
+  expiresAt: number
+  user: AuthUser
+}
+
+/** 对应后端 LoginRequest */
+export interface LoginPayload {
+  username: string
+  password: string
+}
+
+/** 对应后端 RegisterRequest */
+export interface RegisterPayload {
+  username: string
+  password: string
+  nickname?: string
+}
+
 /** 对应后端 AgentVO；description / systemPrompt 为 TEXT 列，可为空 */
 export interface Agent {
   id: number
@@ -71,7 +103,6 @@ export interface RuntimeExecuteRequest {
   conversationId?: string
   userInput?: string
   variables?: Record<string, unknown>
-  userId?: string
   source?: string
 }
 

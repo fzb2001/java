@@ -25,6 +25,16 @@ public class Agent {
     private Long id;
 
     /**
+     * 创建者用户 ID
+     * <p>
+     * {@code null} 表示平台内置：所有人都能看到并使用，但只有管理员能修改。
+     * 这个语义让「老数据没有归属」不需要专门的数据迁移，也让新注册用户
+     * 一进来就有可用的示例 Agent，而不是面对一个空列表。
+     */
+    @TableField("owner_id")
+    private Long ownerId;
+
+    /**
      * Agent 名称
      */
     @TableField("name")

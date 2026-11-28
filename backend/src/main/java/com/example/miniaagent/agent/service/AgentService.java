@@ -36,6 +36,14 @@ public interface AgentService {
     List<Agent> list();
 
     /**
+     * 查询某用户可见的 Agent（自己的 + 平台内置）
+     *
+     * @param ownerId 用户 ID
+     * @return Agent 列表
+     */
+    List<Agent> listVisibleTo(Long ownerId);
+
+    /**
      * 更新 Agent
      *
      * @param agent Agent 实例

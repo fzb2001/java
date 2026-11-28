@@ -69,6 +69,8 @@ public class TraceServiceImpl implements TraceService {
         trace.setTraceId(traceId);
         trace.setConversationId(context.getConversationId());
         trace.setChainId(context.getChainId());
+        // 归属落库：查询侧靠这一列做隔离，缺失会表现为「轨迹查不到」
+        trace.setUserId(context.getUserId());
         trace.setAgentId(context.getAgentId());
         trace.setUserInput(context.getUserInput());
         trace.setStatus(resolveStatus(plan, success));
@@ -113,19 +115,19 @@ public class TraceServiceImpl implements TraceService {
     }
 
     @Override
-    public List<ExecutionTrace> listByConversation(String conversationId, int limit) {
+    public List<ExecutionTrace> listByConversation(String conversationId, String userId, int limit) {
         if (!StringUtils.hasText(conversationId)) {
             return List.of();
         }
-        return traceRepository.findRecentByConversation(conversationId, limit);
+        return traceRepository.findRecentByConversation(conversationId, userId, limit);
     }
 
     @Override
-    public List<ExecutionTrace> listByChain(String chainId, int limit) {
+    public List<ExecutionTrace> listByChain(String chainId, String userId, int limit) {
         if (!StringUtils.hasText(chainId)) {
             return List.of();
         }
-        return traceRepository.findRecentByChain(chainId, limit);
+        return traceRepository.findRecentByChain(chainId, userId, limit);
     }
 
     /**

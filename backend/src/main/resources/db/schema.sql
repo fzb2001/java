@@ -8,14 +8,29 @@ CREATE DATABASE IF NOT EXISTS mini_agent DEFAULT CHARACTER SET utf8mb4 COLLATE u
 
 USE mini_agent;
 
+CREATE TABLE IF NOT EXISTS app_user (
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    username      VARCHAR(32)  NOT NULL COMMENT '登录名，全局唯一',
+    password_hash VARCHAR(100) NOT NULL COMMENT 'BCrypt 哈希，永不存明文',
+    nickname      VARCHAR(50)  DEFAULT NULL COMMENT '显示名，为空时用登录名',
+    role          VARCHAR(16)  NOT NULL DEFAULT 'USER' COMMENT '角色：ADMIN / USER',
+    status        TINYINT      NOT NULL DEFAULT 1 COMMENT '1 启用 / 0 停用',
+    last_login_time DATETIME   DEFAULT NULL COMMENT '最近登录时间',
+    create_time   DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time   DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='平台用户表';
+
 CREATE TABLE IF NOT EXISTS agent (
     id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',
+    owner_id BIGINT DEFAULT NULL COMMENT '创建者；NULL 表示平台内置，所有人可见',
     name VARCHAR(100) NOT NULL COMMENT 'Agent名称',
     description TEXT DEFAULT NULL COMMENT 'Agent描述',
     system_prompt TEXT DEFAULT NULL COMMENT '系统提示词',
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    INDEX idx_name (name)
+    INDEX idx_name (name),
+    INDEX idx_owner (owner_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent定义表';
 
 CREATE TABLE IF NOT EXISTS conversation (
@@ -43,6 +58,7 @@ CREATE TABLE IF NOT EXISTS execution_trace (
     trace_id          VARCHAR(64)  NOT NULL COMMENT '执行链路ID',
     conversation_id   VARCHAR(64)  DEFAULT NULL COMMENT '会话ID',
     chain_id          VARCHAR(64)  DEFAULT NULL COMMENT '协作链ID（多 Agent 串行时共享）',
+    user_id           VARCHAR(64)  DEFAULT NULL COMMENT '发起人ID（隔离查询依据）',
     agent_id          BIGINT       DEFAULT NULL COMMENT 'Agent ID',
     user_input        MEDIUMTEXT   COMMENT '本轮用户输入',
     plan_id           VARCHAR(64)  DEFAULT NULL COMMENT '计划ID',
@@ -58,7 +74,8 @@ CREATE TABLE IF NOT EXISTS execution_trace (
     create_time       DATETIME     DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (trace_id),
     INDEX idx_conv_time (conversation_id, create_time),
-    INDEX idx_chain_time (chain_id, create_time)
+    INDEX idx_chain_time (chain_id, create_time),
+    INDEX idx_user_time (user_id, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='执行轨迹（一次执行一行）';
 
 CREATE TABLE IF NOT EXISTS execution_step (

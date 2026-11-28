@@ -1,5 +1,7 @@
 package com.example.miniaagent.memory.api.controller;
 
+import com.example.miniaagent.auth.UserContext;
+import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.response.R;
 import com.example.miniaagent.memory.api.vo.ChatMessageVO;
 import com.example.miniaagent.memory.service.MemoryService;
@@ -42,6 +44,13 @@ public class ConversationController {
     public R<List<ChatMessageVO>> listMessages(@PathVariable String conversationId,
                                                @RequestParam(defaultValue = "50") int limit) {
         log.info("查询会话消息: conversationId={}, limit={}", conversationId, limit);
+
+        // 越权与不存在返回同一个 404：会话 ID 是 UUID，但仍不该让「存在性」可被探测
+        if (!UserContext.isAdmin()
+                && !memoryService.isAccessibleBy(conversationId, UserContext.requireUserId())) {
+            throw new BusinessException(404, "会话不存在");
+        }
+
         return R.success(memoryService.listMessages(conversationId, limit)
                 .stream()
                 .map(ChatMessageVO::from)

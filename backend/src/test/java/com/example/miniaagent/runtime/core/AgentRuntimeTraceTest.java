@@ -135,12 +135,12 @@ class AgentRuntimeTraceTest {
         }
 
         @Override
-        public List<ExecutionTrace> listByConversation(String conversationId, int limit) {
+        public List<ExecutionTrace> listByConversation(String conversationId, String userId, int limit) {
             throw new UnsupportedOperationException();
         }
 
         @Override
-        public List<ExecutionTrace> listByChain(String chainId, int limit) {
+        public List<ExecutionTrace> listByChain(String chainId, String userId, int limit) {
             throw new UnsupportedOperationException();
         }
     }
@@ -158,12 +158,12 @@ class AgentRuntimeTraceTest {
         }
 
         @Override
-        public List<ExecutionTrace> listByConversation(String conversationId, int limit) {
+        public List<ExecutionTrace> listByConversation(String conversationId, String userId, int limit) {
             throw new UnsupportedOperationException();
         }
 
         @Override
-        public List<ExecutionTrace> listByChain(String chainId, int limit) {
+        public List<ExecutionTrace> listByChain(String chainId, String userId, int limit) {
             throw new UnsupportedOperationException();
         }
     }

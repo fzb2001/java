@@ -1,15 +1,20 @@
 package com.example.miniaagent.runtime.api.controller;
 
 import com.example.miniaagent.agent.domain.Agent;
+import com.example.miniaagent.agent.service.AgentAccessGuard;
 import com.example.miniaagent.agent.service.AgentService;
 import com.example.miniaagent.common.exception.GlobalExceptionHandler;
+import com.example.miniaagent.memory.service.ConversationAccessGuard;
+import com.example.miniaagent.memory.service.MemoryService;
 import com.example.miniaagent.runtime.api.config.RuntimeStreamProperties;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
 import com.example.miniaagent.runtime.api.stream.StreamSink;
 import com.example.miniaagent.runtime.api.stream.StreamSinkFactory;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
 import com.example.miniaagent.runtime.core.AgentRuntime;
+import com.example.miniaagent.support.TestUsers;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -47,6 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RuntimeStreamControllerTest {
 
     private AgentService agentService;
+    private MemoryService memoryService;
     private RuntimeStreamController controller;
     private MockMvc mockMvc;
     private RecordingSink sink;
@@ -54,6 +60,10 @@ class RuntimeStreamControllerTest {
     @BeforeEach
     void setUp() {
         agentService = mock(AgentService.class);
+        memoryService = mock(MemoryService.class);
+        when(memoryService.isAccessibleBy(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        TestUsers.loginAsAlice();
 
         AgentRuntime runtime = (agent, context) -> {
             RuntimeResult result = new RuntimeResult();
@@ -69,12 +79,18 @@ class RuntimeStreamControllerTest {
             return sink;
         };
         Executor directExecutor = Runnable::run;
-        controller = new RuntimeStreamController(agentService, runtime, new ObjectMapper(),
+        controller = new RuntimeStreamController(new AgentAccessGuard(agentService),
+                new ConversationAccessGuard(memoryService), runtime, new ObjectMapper(),
                 new RuntimeStreamProperties(), sinkFactory, directExecutor);
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        TestUsers.logout();
     }
 
     @Test
@@ -122,7 +138,8 @@ class RuntimeStreamControllerTest {
             throw new RejectedExecutionException("队列已满");
         };
         RuntimeStreamController busyController = new RuntimeStreamController(
-                agentService, (agent, context) -> new RuntimeResult(), new ObjectMapper(),
+                new AgentAccessGuard(agentService), new ConversationAccessGuard(memoryService),
+                (agent, context) -> new RuntimeResult(), new ObjectMapper(),
                 new RuntimeStreamProperties(), sinkFactory, rejecting);
 
         busyController.stream(request(1L), new MockHttpServletResponse());

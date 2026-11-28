@@ -1,6 +1,9 @@
 package com.example.miniaagent.orchestration.api.controller;
 
+import com.example.miniaagent.agent.service.AgentAccessGuard;
+import com.example.miniaagent.auth.UserContext;
 import com.example.miniaagent.common.response.R;
+import com.example.miniaagent.memory.service.ConversationAccessGuard;
 import com.example.miniaagent.orchestration.api.dto.ChainExecuteRequest;
 import com.example.miniaagent.orchestration.api.vo.ChainResultVO;
 import com.example.miniaagent.orchestration.domain.ChainResult;
@@ -26,6 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrchestrationController {
 
     private final AgentChainService agentChainService;
+    private final AgentAccessGuard accessGuard;
+    private final ConversationAccessGuard conversationGuard;
 
     /**
      * 触发一次串行协作
@@ -38,8 +43,14 @@ public class OrchestrationController {
         log.info("收到协作请求: agentIds={}, conversationId={}",
                 request.getAgentIds(), request.getConversationId());
 
+        // 先整体校验再执行：让第 2 个 Agent 无权访问时，不要先跑完第 1 个才发现
+        if (request.getAgentIds() != null) {
+            request.getAgentIds().forEach(accessGuard::requireUsable);
+        }
+        conversationGuard.requireAccessible(request.getConversationId());
+
         ChainResult result = agentChainService.run(request.getAgentIds(), request.getConversationId(),
-                request.getUserInput(), request.getUserId());
+                request.getUserInput(), UserContext.requireUserId());
         ChainResultVO vo = ChainResultVO.from(result);
 
         if (!result.success()) {

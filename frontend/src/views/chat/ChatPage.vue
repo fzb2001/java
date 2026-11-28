@@ -58,8 +58,20 @@
           <span>{{ online ? '后端已连接' : '后端未连接' }}</span>
         </div>
         <div class="user-row">
-          <span class="avatar-mini">{{ userInitial }}</span>
-          <span class="user-id" :title="userId">{{ userId }}</span>
+          <span class="avatar-mini">{{ auth.initial }}</span>
+          <span class="user-id" :title="auth.displayName">{{ auth.displayName }}</span>
+          <button class="logout-btn" type="button" title="退出登录" @click="handleLogout">
+            <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+              <path
+                d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h9"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              />
+            </svg>
+          </button>
         </div>
       </div>
     </aside>
@@ -147,7 +159,7 @@
             :class="m.role"
           >
             <div class="msg-avatar" :class="m.role">
-              {{ m.role === 'user' ? userInitial : 'AI' }}
+              {{ m.role === 'user' ? auth.initial : 'AI' }}
             </div>
 
             <div class="msg-main">
@@ -336,19 +348,22 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createAgent, getTrace, listAgents, runChain } from '@/api'
 import { streamRuntimeExecute } from '@/api/stream'
+import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { planStatusLabel } from '@/utils/planStatus'
 import type { Agent, ChainResult, ChainStage, TraceDetail } from '@/types'
 import MarkdownView from '@/components/MarkdownView.vue'
 
 const chat = useChatStore()
+const auth = useAuthStore()
+const router = useRouter()
 
-/** 当前用户 ID，通过环境变量配置，避免硬编码 */
-const userId = import.meta.env.VITE_USER_ID || 'web-user'
-const userInitial = userId.slice(0, 1).toUpperCase()
+// 会话缓存按用户隔离：必须在任何读写前绑定，否则会读到上一个账号的本地记录
+chat.bindUser(String(auth.user?.id ?? ''))
 
 /** 空列表时用于初始化的默认 Agent */
 const DEFAULT_AGENT = {
@@ -439,6 +454,27 @@ async function copy(text?: string) {
   } catch {
     ElMessage.warning('浏览器不允许访问剪贴板')
   }
+}
+
+/**
+ * 退出登录
+ * <p>
+ * 确认框不是多余步骤：聊到一半误点退出，正在跑的流式请求会被中断。
+ */
+async function handleLogout() {
+  try {
+    await ElMessageBox.confirm('退出后需要重新登录才能继续对话。', '退出登录', {
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+
+  await auth.logout()
+  chat.bindUser('')
+  await router.replace('/login')
 }
 
 /**
@@ -627,8 +663,7 @@ const send = async () => {
         agentId,
         conversationId: conv.backendId,
         userInput: text,
-        source: 'WEB',
-        userId
+        source: 'WEB'
       },
       {
         onPlan: (plan) => {
@@ -746,7 +781,7 @@ async function sendChain(text: string, firstId: number, secondId: number) {
   scrollToBottom()
 
   try {
-    const res = await runChain({ agentIds: [firstId, secondId], userInput: text, userId })
+    const res = await runChain({ agentIds: [firstId, secondId], userInput: text })
     renderChain(convId, index, res.data.data)
     online.value = true
   } catch (e) {
@@ -1092,11 +1127,31 @@ onUnmounted(() => {
 
 .user-id {
   flex: 1;
+  min-width: 0;
   font-size: 12px;
   color: #94a3b8;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.logout-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  color: #94a3b8;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.logout-btn:hover {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.1);
 }
 
 /* ================= 右侧主区 ================= */

@@ -1,6 +1,7 @@
 package com.example.miniaagent.trace.api.controller;
 
 import com.example.miniaagent.common.exception.GlobalExceptionHandler;
+import com.example.miniaagent.support.TestUsers;
 import com.example.miniaagent.trace.domain.ExecutionStep;
 import com.example.miniaagent.trace.domain.ExecutionTrace;
 import com.example.miniaagent.trace.domain.TraceDetail;
@@ -8,6 +9,7 @@ import com.example.miniaagent.trace.service.TraceService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
@@ -40,6 +42,7 @@ class TraceControllerTest {
     void setUp() {
         traceService = mock(TraceService.class);
         TraceController controller = new TraceController(traceService);
+        TestUsers.loginAsAlice();
 
         ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json()
                 .modules(new JavaTimeModule())
@@ -79,7 +82,8 @@ class TraceControllerTest {
 
     @Test
     void list_passesLimitAndMapsSummary() throws Exception {
-        when(traceService.listByConversation("conv-1", 5)).thenReturn(List.of(trace()));
+        String scope = String.valueOf(TestUsers.ALICE.id());
+        when(traceService.listByConversation("conv-1", scope, 5)).thenReturn(List.of(trace()));
 
         mockMvc.perform(get("/api/traces").param("conversationId", "conv-1").param("limit", "5"))
                 .andExpect(status().isOk())
@@ -88,7 +92,8 @@ class TraceControllerTest {
                 // 列表不带步骤与用户输入
                 .andExpect(jsonPath("$.data[0].steps").doesNotExist());
 
-        verify(traceService).listByConversation("conv-1", 5);
+        // 归属条件必须透传到服务层：只在 Controller 过滤会让分页结果偏少
+        verify(traceService).listByConversation("conv-1", scope, 5);
     }
 
     @Test
@@ -103,18 +108,46 @@ class TraceControllerTest {
      */
     @Test
     void list_byChainId_returnsTracesInOrder() throws Exception {
-        when(traceService.listByChain("chain-1", 20)).thenReturn(List.of(trace()));
+        String scope = String.valueOf(TestUsers.ALICE.id());
+        when(traceService.listByChain("chain-1", scope, 20)).thenReturn(List.of(trace()));
 
         mockMvc.perform(get("/api/traces").param("chainId", "chain-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].traceId").value("trace-1"));
 
-        verify(traceService).listByChain("chain-1", 20);
+        verify(traceService).listByChain("chain-1", scope, 20);
     }
 
-    private TraceDetail detail() {
-        ExecutionStep step = new ExecutionStep();
+    @Test
+    void get_otherUsersTrace_returns404() throws Exception {
+        ExecutionTrace others = trace();
+        others.setUserId(String.valueOf(TestUsers.BOB.id()));
+        when(traceService.find("trace-1")).thenReturn(Optional.of(new TraceDetail(others, List.of())));
+
+        mockMvc.perform(get("/api/traces/trace-1"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+    }
+
+    @Test
+    void get_adminCanReadAnyTrace() throws Exception {
+        TestUsers.loginAs(TestUsers.ADMIN);
+        ExecutionTrace others = trace();
+        others.setUserId(String.valueOf(TestUsers.BOB.id()));
+        when(traceService.find("trace-1")).thenReturn(Optional.of(new TraceDetail(others, List.of())));
+
+        mockMvc.perform(get("/api/traces/trace-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.traceId").value("trace-1"));
+    }
+
+    @AfterEach
+    void tearDown() {
+        TestUsers.logout();
+    }
+
+    private TraceDetail detail() {        ExecutionStep step = new ExecutionStep();
         step.setStepIndex(0);
         step.setStepId("s1");
         step.setAction("QUERY_METRIC");
@@ -128,6 +161,8 @@ class TraceControllerTest {
         ExecutionTrace trace = new ExecutionTrace();
         trace.setTraceId("trace-1");
         trace.setConversationId("conv-1");
+        // 归属与 TestUsers.ALICE 一致，否则详情接口会按越权返回 404
+        trace.setUserId(String.valueOf(TestUsers.ALICE.id()));
         trace.setStatus("finished");
         trace.setSuccess(true);
         trace.setStepCount(1);

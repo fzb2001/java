@@ -428,5 +428,10 @@ class AgentLoopExecutorTest {
         public List<ChatMessage> listMessages(String conversationId, int limit) {
             return List.of();
         }
+
+        @Override
+        public boolean isAccessibleBy(String conversationId, String userId) {
+            return true;
+        }
     }
 }

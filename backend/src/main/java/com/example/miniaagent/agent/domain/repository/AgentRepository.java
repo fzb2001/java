@@ -35,6 +35,14 @@ public interface AgentRepository {
     List<Agent> findAll();
 
     /**
+     * 查询某用户可见的 Agent：自己创建的 + 平台内置（owner 为空）
+     *
+     * @param ownerId 用户 ID
+     * @return Agent 列表
+     */
+    List<Agent> findVisibleTo(Long ownerId);
+
+    /**
      * 保存 Agent
      *
      * @param agent Agent 实例

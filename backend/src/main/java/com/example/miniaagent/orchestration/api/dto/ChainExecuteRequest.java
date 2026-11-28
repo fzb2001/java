@@ -28,9 +28,4 @@ public class ChainExecuteRequest {
      */
     @NotBlank(message = "userInput 不能为空")
     private String userInput;
-
-    /**
-     * 发起人
-     */
-    private String userId;
 }

@@ -1,5 +1,6 @@
 package com.example.miniaagent.trace.api.controller;
 
+import com.example.miniaagent.auth.UserContext;
 import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.response.R;
 import com.example.miniaagent.trace.api.vo.TraceDetailVO;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 执行轨迹查询接口
@@ -40,10 +42,16 @@ public class TraceController {
     @GetMapping("/{traceId}")
     public R<TraceDetailVO> get(@PathVariable String traceId) {
         log.info("查询执行轨迹: traceId={}", traceId);
-        return traceService.find(traceId)
-                .map(TraceDetailVO::from)
-                .map(R::success)
+        TraceDetail detail = traceService.find(traceId)
                 .orElseThrow(() -> new BusinessException(404, "执行轨迹不存在: " + traceId));
+
+        // 归属校验放在查出来之后：轨迹详情只有一份，二次条件查询反而更绕。
+        // 越权时返回 404 而不是 403，避免暴露「这个 traceId 真实存在」
+        if (!UserContext.isAdmin()
+                && !Objects.equals(detail.trace().getUserId(), UserContext.requireUserId())) {
+            throw new BusinessException(404, "执行轨迹不存在: " + traceId);
+        }
+        return R.success(TraceDetailVO.from(detail));
     }
 
     /**
@@ -60,9 +68,12 @@ public class TraceController {
     public R<List<TraceSummaryVO>> list(@RequestParam(required = false) String conversationId,
                                         @RequestParam(required = false) String chainId,
                                         @RequestParam(defaultValue = "20") int limit) {
+        // 管理员看全量，普通用户只看自己的；null 表示不加归属条件
+        String scope = UserContext.isAdmin() ? null : UserContext.requireUserId();
+
         if (StringUtils.hasText(chainId)) {
             log.info("查询协作链轨迹: chainId={}, limit={}", chainId, limit);
-            return R.success(traceService.listByChain(chainId, limit).stream()
+            return R.success(traceService.listByChain(chainId, scope, limit).stream()
                     .map(TraceSummaryVO::from)
                     .toList());
         }
@@ -70,7 +81,7 @@ public class TraceController {
             throw new BusinessException(400, "conversationId 与 chainId 至少提供一个");
         }
         log.info("查询会话轨迹列表: conversationId={}, limit={}", conversationId, limit);
-        List<TraceSummaryVO> traces = traceService.listByConversation(conversationId, limit)
+        List<TraceSummaryVO> traces = traceService.listByConversation(conversationId, scope, limit)
                 .stream()
                 .map(TraceSummaryVO::from)
                 .toList();

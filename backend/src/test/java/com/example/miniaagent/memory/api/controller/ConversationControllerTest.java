@@ -3,9 +3,11 @@ package com.example.miniaagent.memory.api.controller;
 import com.example.miniaagent.common.exception.GlobalExceptionHandler;
 import com.example.miniaagent.memory.domain.ChatMessage;
 import com.example.miniaagent.memory.service.MemoryService;
+import com.example.miniaagent.support.TestUsers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
@@ -36,7 +38,11 @@ class ConversationControllerTest {
     @BeforeEach
     void setUp() {
         memoryService = mock(MemoryService.class);
+        // 默认会话可访问；越权用例单独覆盖
+        when(memoryService.isAccessibleBy(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
         ConversationController controller = new ConversationController(memoryService);
+        TestUsers.loginAsAlice();
 
         ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json()
                 .modules(new JavaTimeModule())
@@ -47,6 +53,22 @@ class ConversationControllerTest {
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
                 .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        TestUsers.logout();
+    }
+
+    @Test
+    void listMessages_conversationOwnedByOthers_returns404() throws Exception {
+        when(memoryService.isAccessibleBy("conv-x", String.valueOf(TestUsers.ALICE.id())))
+                .thenReturn(false);
+
+        mockMvc.perform(get("/api/conversations/conv-x/messages"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404))
+                .andExpect(jsonPath("$.msg").value("会话不存在"));
     }
 
     @Test

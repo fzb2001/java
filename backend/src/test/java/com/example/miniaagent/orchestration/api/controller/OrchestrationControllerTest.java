@@ -1,12 +1,19 @@
 package com.example.miniaagent.orchestration.api.controller;
 
+import com.example.miniaagent.agent.domain.Agent;
+import com.example.miniaagent.agent.service.AgentAccessGuard;
+import com.example.miniaagent.agent.service.AgentService;
 import com.example.miniaagent.common.exception.GlobalExceptionHandler;
+import com.example.miniaagent.memory.service.ConversationAccessGuard;
+import com.example.miniaagent.memory.service.MemoryService;
 import com.example.miniaagent.orchestration.domain.ChainResult;
 import com.example.miniaagent.orchestration.domain.ChainStage;
 import com.example.miniaagent.orchestration.service.AgentChainService;
+import com.example.miniaagent.support.TestUsers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -34,12 +41,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrchestrationControllerTest {
 
     private AgentChainService chainService;
+    private AgentService agentService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         chainService = mock(AgentChainService.class);
-        OrchestrationController controller = new OrchestrationController(chainService);
+        agentService = mock(AgentService.class);
+        MemoryService memoryService = mock(MemoryService.class);
+        when(memoryService.isAccessibleBy(any(), any())).thenReturn(true);
+
+        OrchestrationController controller = new OrchestrationController(chainService,
+                new AgentAccessGuard(agentService), new ConversationAccessGuard(memoryService));
+
+        // 两个平台内置 Agent：协作入口会先逐个校验可见性
+        when(agentService.getById(1L)).thenReturn(platformAgent(1L));
+        when(agentService.getById(2L)).thenReturn(platformAgent(2L));
+        TestUsers.loginAsAlice();
 
         ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json()
                 .modules(new JavaTimeModule())
@@ -98,5 +116,17 @@ class OrchestrationControllerTest {
 
     private ChainStage stage(int index, Long agentId, String name, String traceId, String output) {
         return new ChainStage(index, agentId, name, traceId, output != null, output, null, 10L);
+    }
+
+    private Agent platformAgent(Long id) {
+        Agent agent = new Agent();
+        agent.setId(id);
+        agent.setName("agent-" + id);
+        return agent;
+    }
+
+    @AfterEach
+    void tearDown() {
+        TestUsers.logout();
     }
 }

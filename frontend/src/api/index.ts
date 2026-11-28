@@ -3,10 +3,15 @@ import type {
   Agent,
   AgentPayload,
   ApiResponse,
+  AuthUser,
   ChainResult,
   ChatMessageVO,
+  LoginPayload,
+  LoginResult,
+  RegisterPayload,
   TraceDetail
 } from '@/types'
+import { clearAuth, getToken } from '@/utils/token'
 import { API_BASE } from './base'
 
 const instance = axios.create({
@@ -24,6 +29,28 @@ function businessError(message: string, data?: unknown): Error {
   return error
 }
 
+/**
+ * 登录失效处理
+ * <p>
+ * 不能直接用 router（router → store → api 会成环），所以走整页跳转。
+ * 登录页本身也会返回 401（密码错误），必须排除，否则会陷入刷新循环。
+ */
+function handleUnauthorized(): void {
+  clearAuth()
+  if (window.location.pathname.startsWith('/login')) return
+  const redirect = encodeURIComponent(window.location.pathname + window.location.search)
+  window.location.replace(`/login?redirect=${redirect}`)
+}
+
+// 每个请求自动带上令牌：业务代码不需要知道鉴权头的存在
+instance.interceptors.request.use((config) => {
+  const token = getToken()
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
 // 统一校验业务状态码：后端 code !== 0 视为失败，直接抛错，调用方只需处理成功分支
 instance.interceptors.response.use(
   (response) => {
@@ -34,11 +61,30 @@ instance.interceptors.response.use(
     return response
   },
   (error) => {
+    if (error?.response?.status === 401) {
+      handleUnauthorized()
+    }
     // HTTP 4xx/5xx 走这里：优先透出后端响应体里的业务错误信息与执行详情
     const body = error?.response?.data as ApiResponse | undefined
     return Promise.reject(businessError(body?.msg || error?.message || '请求失败', body?.data))
   }
 )
+
+// ==================== 认证 ====================
+
+/** 登录 */
+export const login = (payload: LoginPayload) =>
+  instance.post<ApiResponse<LoginResult>>('/auth/login', payload)
+
+/** 注册（成功后直接返回令牌，不需要再登录一次） */
+export const register = (payload: RegisterPayload) =>
+  instance.post<ApiResponse<LoginResult>>('/auth/register', payload)
+
+/** 当前登录用户：以数据库为准，而不是令牌里的快照 */
+export const fetchMe = () => instance.get<ApiResponse<AuthUser>>('/auth/me')
+
+/** 退出登录（JWT 无状态，服务端不吊销，前端丢弃令牌即可） */
+export const logout = () => instance.post<ApiResponse<void>>('/auth/logout')
 
 // Agent：页面只用「列表」与「初始化」两个能力，增删改暂无可视入口
 export const listAgents = () => instance.get<ApiResponse<Agent[]>>('/agent')
@@ -66,11 +112,10 @@ export const getTrace = (traceId: string) =>
 
 /** 串行协作请求体 */
 export interface ChainExecutePayload {
-  /** 参与协作的 Agent，按执行顺序；省略时后端取库中前两个 */
+  /** 参与协作的 Agent，按执行顺序；省略时后端取当前用户可见的前两个 */
   agentIds?: number[]
   conversationId?: string
   userInput: string
-  userId?: string
 }
 
 /**

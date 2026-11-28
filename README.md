@@ -15,6 +15,7 @@
 | V2 · M3 | Reflection：失败后判重试 / 换工具 / 放弃 | 完成 |
 | V2 · M4 | Multi-Agent：两个 Agent 串行协作 | 完成 |
 | V3 | 工具循环：每轮回看工具结果、模型自判收尾（见 ADR-012） | 完成 |
+| V3 · 用户体系 | 注册 / 登录（JWT）、Agent / 会话 / 轨迹按用户隔离（见 ADR-013） | 完成 |
 
 里程碑定义见 [docs/PRD.md](docs/PRD.md)。
 
@@ -62,6 +63,21 @@ mvn spring-boot:run          # 默认 dev profile，端口 8080
 开发环境默认连接 `localhost:3306/mini_agent`，账号 `root / 123456`，可用环境变量覆盖：
 `MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD`。
 
+**已有数据库需要先跑一次用户模块迁移**（`CREATE TABLE IF NOT EXISTS` 不会给旧表加列）：
+
+```bash
+mysql -uroot -p < backend/src/main/resources/db/migration-v3-user-auth.sql
+```
+
+dev 首次启动会自动创建管理员 **admin / admin123**（只在账号不存在时创建，不会重置改过的密码）。
+登录后可在左下角头像旁的按钮退出，密码通过 `PUT /api/users/me/password` 修改。
+
+JWT 密钥开发环境有默认值，生产必须显式注入，否则拒绝启动：
+
+```bash
+export AUTH_JWT_SECRET=<至少 32 字符的随机串>
+```
+
 ### 3. 配置 LLM
 
 后端没有规则兜底，**LLM 不可用时规划会直接失败**。开发环境默认走智谱开放平台（GLM-4.7）：
@@ -91,7 +107,8 @@ npm install
 npm run dev                  # 端口 5173，/api 代理到 8080
 ```
 
-首次进入页面点击「初始化 Agent」创建默认 Agent，即可开始对话。
+首次进入会跳登录页：用 `admin / admin123` 登录，或在注册页新建账号。
+新账号能看到平台内置 Agent（`owner_id` 为空），自己创建的 Agent 只有自己可见。
 
 ## 目录结构
 
@@ -106,13 +123,16 @@ backend/src/main/java/com/example/miniaagent/
 ├─ trace/       执行轨迹落库与查询（汇总 + 步骤）
 ├─ reflection/  失败后判定重试 / 换工具 / 放弃
 ├─ orchestration/ 多 Agent 串行协作
+├─ user/        账号：注册、登录校验、资料与密码修改
+├─ auth/        JWT 签发校验、请求拦截器、UserContext
 ├─ event/       领域事件总线（为可观测与后续协作预留）
 └─ common/      统一响应 R、全局异常处理、CORS、MDC
 
 frontend/src/
-├─ api/         axios 封装（普通接口）与 SSE 流式封装
-├─ stores/      Pinia 会话状态
+├─ api/         axios 封装（统一带令牌）与 SSE 流式封装
+├─ stores/      Pinia：会话状态（按用户隔离）+ 登录态
 ├─ views/chat/  单页聊天界面
+├─ views/login/ 登录 / 注册页
 ├─ components/  Markdown 渲染
 └─ types/       与后端 DTO 对应的类型定义
 ```
@@ -123,8 +143,8 @@ frontend/src/
 |---|---|
 | [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
 | [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
-| [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-011 |
-| [docs/design/](docs/design/) | 模块设计：agent-loop / agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
+| [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-013 |
+| [docs/design/](docs/design/) | 模块设计：agent-loop / user-auth / agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
 | [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
 
 ## 已知限制
@@ -140,3 +160,6 @@ frontend/src/
   不做「结果是否充分」的成功路径评审
 - 前端 Element Plus 全量引入，主包约 1 MB
 - dev profile 的数据库口令与 CORS `*` 仅为本地便利，生产必须走环境变量白名单
+- 用户体系没有令牌吊销与刷新：退出只是前端丢弃令牌，旧令牌过期前仍有效；
+  也没有登录失败限流与操作审计
+- 平台内置 Agent（`owner_id` 为空）对所有登录用户可见可用，普通用户不能修改

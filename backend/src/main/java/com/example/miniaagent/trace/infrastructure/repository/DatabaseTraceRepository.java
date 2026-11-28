@@ -61,20 +61,23 @@ public class DatabaseTraceRepository implements TraceRepository {
     }
 
     @Override
-    public List<ExecutionTrace> findRecentByConversation(String conversationId, int limit) {
+    public List<ExecutionTrace> findRecentByConversation(String conversationId, String userId, int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), MAX_LIMIT);
         return traceMapper.selectList(new LambdaQueryWrapper<ExecutionTrace>()
                 .eq(ExecutionTrace::getConversationId, conversationId)
+                // userId 为 null 时不加条件：管理员视角，语义与「不过滤」一致
+                .eq(userId != null, ExecutionTrace::getUserId, userId)
                 .orderByDesc(ExecutionTrace::getCreateTime)
                 .last("LIMIT " + safeLimit));
     }
 
     @Override
-    public List<ExecutionTrace> findRecentByChain(String chainId, int limit) {
+    public List<ExecutionTrace> findRecentByChain(String chainId, String userId, int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), MAX_LIMIT);
         // 链内按时间正序：调用方要的是「先谁后谁」，不是最近优先
         return traceMapper.selectList(new LambdaQueryWrapper<ExecutionTrace>()
                 .eq(ExecutionTrace::getChainId, chainId)
+                .eq(userId != null, ExecutionTrace::getUserId, userId)
                 .orderByAsc(ExecutionTrace::getCreateTime)
                 .last("LIMIT " + safeLimit));
     }

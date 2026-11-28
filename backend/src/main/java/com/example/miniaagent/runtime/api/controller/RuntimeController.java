@@ -1,14 +1,15 @@
 package com.example.miniaagent.runtime.api.controller;
 
-import com.example.miniaagent.common.exception.BusinessException;
-import com.example.miniaagent.common.response.R;
-import com.example.miniaagent.common.enums.State;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.AgentContext;
-import com.example.miniaagent.agent.service.AgentService;
+import com.example.miniaagent.agent.service.AgentAccessGuard;
+import com.example.miniaagent.auth.UserContext;
+import com.example.miniaagent.common.enums.State;
+import com.example.miniaagent.common.response.R;
+import com.example.miniaagent.memory.service.ConversationAccessGuard;
 import com.example.miniaagent.runtime.api.dto.RuntimeExecuteRequest;
-import com.example.miniaagent.runtime.core.AgentRuntime;
 import com.example.miniaagent.runtime.api.vo.RuntimeResult;
+import com.example.miniaagent.runtime.core.AgentRuntime;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,7 +29,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RuntimeController {
 
-    private final AgentService agentService;
+    private final AgentAccessGuard accessGuard;
+    private final ConversationAccessGuard conversationGuard;
     private final AgentRuntime agentRuntime;
 
     /**
@@ -44,11 +46,8 @@ public class RuntimeController {
         log.info("Received execute request: agentId={}, conversationId={}",
                 request.getAgentId(), request.getConversationId());
 
-        Agent agent = agentService.getById(request.getAgentId());
-        if (agent == null) {
-            // 与 AgentController 保持同一错误协议：HTTP 404 + code=404
-            throw new BusinessException(404, "Agent 不存在");
-        }
+        Agent agent = accessGuard.requireUsable(request.getAgentId());
+        conversationGuard.requireAccessible(request.getConversationId());
 
         AgentContext context = new AgentContext();
         context.setConversationId(request.getConversationId());
@@ -57,7 +56,7 @@ public class RuntimeController {
         context.setState(State.CREATED);
         // 填充运行时元数据（供 Planner / Trace / 权限校验使用）
         context.setAgentId(agent.getId());
-        context.setUserId(request.getUserId());
+        context.setUserId(UserContext.requireUserId());
         context.setTraceId(UUID.randomUUID().toString());
         context.setSource(request.getSource() != null ? request.getSource() : "API");
 

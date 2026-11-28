@@ -201,7 +201,7 @@ class TraceServiceImplTest {
 
     @Test
     void listByConversation_blank_returnsEmpty() {
-        assertTrue(service.listByConversation("", 20).isEmpty());
+        assertTrue(service.listByConversation("", "1", 20).isEmpty());
         verifyNoInteractions(repository);
     }
 }

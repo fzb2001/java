@@ -55,17 +55,19 @@ public interface TraceRepository {
      * 查询某会话最近若干条轨迹（不含步骤）
      *
      * @param conversationId 会话 ID
+     * @param userId         归属过滤；null 表示不限制（管理员视角）
      * @param limit          数量上限
      * @return 轨迹列表，按创建时间倒序
      */
-    List<ExecutionTrace> findRecentByConversation(String conversationId, int limit);
+    List<ExecutionTrace> findRecentByConversation(String conversationId, String userId, int limit);
 
     /**
      * 查询一条协作链的全部轨迹（按创建时间正序，即执行顺序）
      *
      * @param chainId 协作链 ID
+     * @param userId  归属过滤；null 表示不限制（管理员视角）
      * @param limit   数量上限
      * @return 轨迹列表
      */
-    List<ExecutionTrace> findRecentByChain(String chainId, int limit);
+    List<ExecutionTrace> findRecentByChain(String chainId, String userId, int limit);
 }

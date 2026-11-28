@@ -93,6 +93,17 @@ public class MemoryServiceImpl implements MemoryService {
         return chatMessageRepository.findRecent(conversationId, size);
     }
 
+    @Override
+    public boolean isAccessibleBy(String conversationId, String userId) {
+        if (!StringUtils.hasText(conversationId)) {
+            return false;
+        }
+        return conversationRepository.findById(conversationId)
+                .map(conversation -> userId != null && userId.equals(conversation.getUserId()))
+                // 会话尚未创建：首条消息还没落库，允许继续（真正的写入会绑定当前用户）
+                .orElse(true);
+    }
+
     /**
      * 确保会话存在：不存在则创建（标题取首条用户消息），存在则只刷新最后活跃时间
      */

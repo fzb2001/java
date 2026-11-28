@@ -48,8 +48,23 @@ export interface Conversation {
   updatedAt: number
 }
 
-const STORAGE_KEY = 'mini-agent-conversations'
-const ACTIVE_KEY = 'mini-agent-active-id'
+/**
+ * 会话本地缓存的 key
+ * <p>
+ * 必须按用户隔离：浏览器是共享的，如果所有账号共用一份 key，
+ * 后登录的人会在侧边栏看到前一个人的会话标题与消息。
+ * 后端虽然会拦住跨用户读取，但本地缓存这一层不隔离就等于没隔离。
+ */
+const STORAGE_PREFIX = 'mini-agent-conversations'
+const ACTIVE_PREFIX = 'mini-agent-active-id'
+
+function conversationKey(owner: string): string {
+  return `${STORAGE_PREFIX}:${owner}`
+}
+
+function activeKey(owner: string): string {
+  return `${ACTIVE_PREFIX}:${owner}`
+}
 
 /**
  * 流式期间的持久化节流句柄
@@ -80,9 +95,10 @@ function toTitle(content: string): string {
   return normalized.slice(0, TITLE_MAX_LENGTH) || '新对话'
 }
 
-function load(): Conversation[] {
+function load(owner: string): Conversation[] {
+  if (!owner) return []
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(conversationKey(owner))
     if (!raw) return []
     const list = JSON.parse(raw) as Conversation[]
     if (!Array.isArray(list)) return []
@@ -106,9 +122,10 @@ function load(): Conversation[] {
   }
 }
 
-function loadActiveId(): string {
+function loadActiveId(owner: string): string {
+  if (!owner) return ''
   try {
-    return localStorage.getItem(ACTIVE_KEY) || ''
+    return localStorage.getItem(activeKey(owner)) || ''
   } catch {
     return ''
   }
@@ -116,8 +133,10 @@ function loadActiveId(): string {
 
 export const useChatStore = defineStore('chat', {
   state: () => ({
-    conversations: load() as Conversation[],
-    activeId: loadActiveId()
+    /** 当前会话缓存归属的用户 ID；空串表示尚未绑定（未登录） */
+    ownerKey: '',
+    conversations: [] as Conversation[],
+    activeId: ''
   }),
 
   getters: {
@@ -126,13 +145,27 @@ export const useChatStore = defineStore('chat', {
   },
 
   actions: {
+    /**
+     * 绑定当前登录用户并加载他/她的会话
+     * <p>
+     * 每次进入聊天页调用一次；用户没变时是空操作，不会覆盖正在进行的流式状态。
+     */
+    bindUser(owner: string) {
+      if (this.ownerKey === owner) return
+      this.ownerKey = owner
+      this.conversations = load(owner)
+      this.activeId = loadActiveId(owner)
+    },
+
     persist() {
+      // 未绑定用户时不落盘：宁可丢缓存，也不能把内容写进一个公共 key
+      if (!this.ownerKey) return
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.conversations))
+        localStorage.setItem(conversationKey(this.ownerKey), JSON.stringify(this.conversations))
         if (this.activeId) {
-          localStorage.setItem(ACTIVE_KEY, this.activeId)
+          localStorage.setItem(activeKey(this.ownerKey), this.activeId)
         } else {
-          localStorage.removeItem(ACTIVE_KEY)
+          localStorage.removeItem(activeKey(this.ownerKey))
         }
       } catch (e) {
         // 配额不足（QuotaExceededError）时降级为仅内存存储，避免异常中断会话流程
@@ -157,7 +190,7 @@ export const useChatStore = defineStore('chat', {
      */
     restoreActive() {
       if (this.active) return
-      const remembered = loadActiveId()
+      const remembered = loadActiveId(this.ownerKey)
       if (remembered && this.conversations.some((c) => c.id === remembered)) {
         this.activeId = remembered
         return

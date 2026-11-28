@@ -1,5 +1,6 @@
 package com.example.miniaagent.agent.infrastructure.repository;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.repository.AgentRepository;
 import com.example.miniaagent.agent.infrastructure.mapper.AgentMapper;
@@ -39,6 +40,18 @@ public class DatabaseAgentRepository implements AgentRepository {
     public List<Agent> findAll() {
         log.debug("Finding all Agents");
         return agentMapper.selectList(null);
+    }
+
+    @Override
+    public List<Agent> findVisibleTo(Long ownerId) {
+        log.debug("Finding Agents visible to owner: {}", ownerId);
+        if (ownerId == null) {
+            return List.of();
+        }
+        // 括号必须显式加：or 与 eq 直接拼接会变成 owner_id = ? OR owner_id IS NULL AND ...
+        return agentMapper.selectList(new LambdaQueryWrapper<Agent>()
+                .and(w -> w.eq(Agent::getOwnerId, ownerId).or().isNull(Agent::getOwnerId))
+                .orderByAsc(Agent::getId));
     }
 
     @Override

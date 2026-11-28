@@ -35,12 +35,10 @@ public class RuntimeExecuteRequest {
     private Map<String, Object> variables;
 
     /**
-     * 发起人 ID，用于权限校验和个性化
-     */
-    private String userId;
-
-    /**
      * 调用来源，如 "WEB" / "API" / "CRON"
+     * <p>
+     * 这里刻意没有 {@code userId}：发起人只能来自令牌。
+     * 一旦允许请求体指定，任何人都能伪造他人身份落库，归属隔离形同虚设。
      */
     private String source;
 }

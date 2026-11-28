@@ -42,6 +42,15 @@ public class ExecutionTrace {
     private String chainId;
 
     /**
+     * 发起人用户 ID
+     * <p>
+     * 存字符串而不是 BIGINT：会话表的 user_id 就是 VARCHAR，
+     * 两处保持一致，查询时可以直接 join 或比较，不需要来回转换。
+     */
+    @TableField("user_id")
+    private String userId;
+
+    /**
      * Agent ID
      */
     @TableField("agent_id")

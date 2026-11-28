@@ -7,6 +7,7 @@ import type {
   StreamStartPayload,
   StreamStepPayload
 } from '@/types'
+import { clearAuth, getToken } from '@/utils/token'
 import { API_BASE } from './base'
 
 /**
@@ -47,17 +48,29 @@ export async function streamRuntimeExecute(
   handlers: StreamHandlers,
   signal?: AbortSignal
 ): Promise<void> {
+  // fetch 不会走 axios 的拦截器，令牌必须在这里手动带上
+  const token = getToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream'
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
   const response = await fetch(STREAM_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream'
-    },
+    headers,
     body: JSON.stringify(payload),
     signal
   })
 
   if (!response.ok || !response.body) {
+    if (response.status === 401) {
+      clearAuth()
+      const redirect = encodeURIComponent(window.location.pathname + window.location.search)
+      window.location.replace(`/login?redirect=${redirect}`)
+    }
     throw await buildHttpError(response)
   }
 
