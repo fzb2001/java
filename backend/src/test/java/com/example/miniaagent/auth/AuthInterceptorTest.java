@@ -10,6 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 认证拦截器
@@ -19,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AuthInterceptorTest {
 
     private JwtService jwtService;
+    private TokenBlacklist tokenBlacklist;
     private AuthInterceptor interceptor;
 
     @BeforeEach
@@ -26,7 +30,8 @@ class AuthInterceptorTest {
         AuthProperties properties = new AuthProperties();
         properties.setJwtSecret("test-secret-0123456789-0123456789-abcdef");
         jwtService = new JwtService(properties);
-        interceptor = new AuthInterceptor(jwtService);
+        tokenBlacklist = mock(TokenBlacklist.class);
+        interceptor = new AuthInterceptor(jwtService, tokenBlacklist);
         UserContext.clear();
     }
 
@@ -73,6 +78,19 @@ class AuthInterceptorTest {
         preflight.setMethod("OPTIONS");
 
         assertTrue(interceptor.preHandle(preflight, null, new Object()));
+    }
+
+    @Test
+    void revokedToken_isRejected() {
+        String token = jwtService.issue(user());
+        when(tokenBlacklist.isRevoked(any())).thenReturn(true);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> interceptor.preHandle(request("Bearer " + token), null, new Object()));
+
+        assertEquals(401, e.getHttpStatus());
+        assertEquals("登录已失效，请重新登录", e.getMessage());
+        assertNull(UserContext.current(), "被拒绝的令牌不能绑定身份");
     }
 
     private MockHttpServletRequest request(String authorization) {

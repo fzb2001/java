@@ -1,5 +1,6 @@
 package com.example.miniaagent.agent.service.impl;
 
+import com.example.miniaagent.agent.cache.AgentCache;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.repository.AgentRepository;
 import com.example.miniaagent.agent.service.AgentService;
@@ -32,6 +33,7 @@ import java.util.List;
 public class AgentServiceImpl implements AgentService {
 
     private final AgentRepository agentRepository;
+    private final AgentCache agentCache;
 
     @Override
     @Transactional
@@ -46,7 +48,13 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public Agent getById(Long id) {
         log.debug("查询 Agent: id={}", id);
-        return agentRepository.findById(id).orElse(null);
+        return agentCache.find(id)
+                .orElseGet(() -> agentRepository.findById(id)
+                        .map(agent -> {
+                            agentCache.put(agent);
+                            return agent;
+                        })
+                        .orElse(null));
     }
 
     @Override
@@ -67,6 +75,8 @@ public class AgentServiceImpl implements AgentService {
         log.info("更新 Agent: id={}", agent.getId());
         agent.setUpdateTime(LocalDateTime.now());
         agentRepository.update(agent);
+        // 先失效再回读：回读走仓储不受缓存影响，但其他读者必须看到新值
+        agentCache.evict(agent.getId());
         // 回读更新后的记录：既保证 VO 字段（createTime 等）完整，也判定记录是否真的存在
         return agentRepository.findById(agent.getId())
                 .orElseThrow(() -> new BusinessException(404, "Agent 不存在"));
@@ -79,5 +89,7 @@ public class AgentServiceImpl implements AgentService {
         if (agentRepository.deleteById(id) == 0) {
             throw new BusinessException(404, "Agent 不存在");
         }
+        // 删除后不留墓碑键：下次查询会直接 404，而不是拿到缓存的已删对象
+        agentCache.evict(id);
     }
 }

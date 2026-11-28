@@ -1,6 +1,7 @@
 package com.example.miniaagent.memory.service.impl;
 
 import com.example.miniaagent.agent.domain.ConversationTurn;
+import com.example.miniaagent.memory.cache.ConversationCache;
 import com.example.miniaagent.memory.config.MemoryProperties;
 import com.example.miniaagent.memory.domain.ChatMessage;
 import com.example.miniaagent.memory.domain.Conversation;
@@ -45,6 +46,7 @@ public class MemoryServiceImpl implements MemoryService {
     private final ConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final MemoryProperties properties;
+    private final ConversationCache conversationCache;
 
     @Override
     public List<ConversationTurn> loadWindow(String conversationId) {
@@ -55,7 +57,7 @@ public class MemoryServiceImpl implements MemoryService {
         if (windowSize <= 0) {
             return List.of();
         }
-        return chatMessageRepository.findRecent(conversationId, windowSize).stream()
+        return tail(recentMessages(conversationId), windowSize).stream()
                 .map(message -> new ConversationTurn(message.getRole(), message.getContent()))
                 .toList();
     }
@@ -70,6 +72,8 @@ public class MemoryServiceImpl implements MemoryService {
         }
         ensureConversation(conversationId, agentId, userId, content);
         insertMessage(conversationId, ROLE_USER, content, traceId);
+        // 追加后立刻失效：下一次 loadWindow 必须是新数据，否则模型会漏掉刚说的一句话
+        conversationCache.evict(conversationId);
     }
 
     @Override
@@ -82,6 +86,7 @@ public class MemoryServiceImpl implements MemoryService {
         }
         ensureConversation(conversationId, agentId, userId, null);
         insertMessage(conversationId, ROLE_ASSISTANT, content, traceId);
+        conversationCache.evict(conversationId);
     }
 
     @Override
@@ -90,7 +95,7 @@ public class MemoryServiceImpl implements MemoryService {
             return List.of();
         }
         int size = limit <= 0 ? DEFAULT_QUERY_LIMIT : Math.min(limit, MAX_QUERY_LIMIT);
-        return chatMessageRepository.findRecent(conversationId, size);
+        return tail(recentMessages(conversationId), size);
     }
 
     @Override
@@ -156,5 +161,46 @@ public class MemoryServiceImpl implements MemoryService {
         int maxLength = Math.max(properties.getTitleMaxLength(), 1);
         String normalized = text.trim().replaceAll("\\s+", " ");
         return normalized.length() <= maxLength ? normalized : normalized.substring(0, maxLength);
+    }
+
+    /**
+     * 取最近消息（先缓存后库）
+     * <p>
+     * 统一按上限 200 条回源，模型窗口与前端展示都从这份数据里截尾。
+     * 空列表也会缓存：新会话在长轮询/多次渲染下会被反复问「有没有历史」，
+     * 每次都打库没有必要；真正的首条消息写入时会显式失效。
+     *
+     * @param conversationId 会话 ID
+     * @return 按时间正序的消息
+     */
+    private List<ChatMessage> recentMessages(String conversationId) {
+        Optional<List<ChatMessage>> cached = conversationCache.find(conversationId);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        List<ChatMessage> rows = chatMessageRepository.findRecent(conversationId, MAX_QUERY_LIMIT);
+        conversationCache.put(conversationId, rows);
+        return rows;
+    }
+
+    /**
+     * 取列表尾部 N 条
+     * <p>
+     * 返回 {@code List.copyOf}：缓存命中的列表会被多个请求共享，
+     * 直接交出去等于把内部状态暴露给调用方。
+     *
+     * @param list 原列表（正序）
+     * @param size 需要的条数
+     * @param <T>  元素类型
+     * @return 尾部 N 条
+     */
+    private static <T> List<T> tail(List<T> list, int size) {
+        if (list == null || list.isEmpty()) {
+            return List.of();
+        }
+        if (size >= list.size()) {
+            return List.copyOf(list);
+        }
+        return List.copyOf(list.subList(list.size() - size, list.size()));
     }
 }

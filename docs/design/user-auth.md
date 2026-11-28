@@ -68,7 +68,8 @@ POST /api/auth/login {username, password}
 ```
 Authorization: Bearer <jwt>
   → AuthInterceptor（只拦 /api/**）
-  → JwtService.parse：验签 + 过期
+  → JwtService.verify：验签 + 过期 + 取出 jti
+  → TokenBlacklist.isRevoked(jti)：查 Redis 吊销名单
   → UserContext.set(principal)
   → afterCompletion 无条件 clear()
 ```
@@ -85,10 +86,13 @@ Authorization: Bearer <jwt>
 |---|---|
 | Session + Cookie | 前后端分离 + SSE，跨域与流式线程都要额外处理；还要引入 CSRF 防护 |
 | JWT + Authorization 头 | 无状态、能穿代理、SSE 用 fetch 也能带 |
-| Opaque token + Redis | 可撤销，但要多一个存储依赖；当前没有「强制下线」需求 |
+| Opaque token + Redis | 可撤销，但要为每一次鉴权查存储；JWT + jti 黑名单只在退出时写一次 |
+| JWT + jti 黑名单（**采用**） | 常态零存储查询，退出/强制下线时写一条带 TTL 的记录 |
 
-选 JWT 的**代价**如实记录：无法主动作废。要支持强制下线，得引入 jti 黑名单（Redis），
-这属于「有真实需求再做」的范围。
+JWT 的代价是「无法主动作废」，用 jti 黑名单补上：
+登出时把 `jti` 写入 Redis（TTL = 令牌剩余有效期），拦截器验签后查一次。
+这样既不牺牲无状态带来的横向扩展，又能做到「退出立即生效」。
+Redis 不可用时退化为「只验签不查黑名单」，取舍见 [redis-cache.md](redis-cache.md) 第 5 节。
 
 ## 5. 密码存储
 
@@ -130,8 +134,9 @@ Authorization: Bearer <jwt>
 
 ## 8. 已知限制
 
-- **没有令牌吊销**：退出只是前端丢弃令牌，旧令牌在过期前仍然有效
-- **没有登录限流**：可被在线暴力尝试，生产环境应在网关或 `AuthController` 前加计数
+- **令牌吊销依赖 Redis**：退出登录会把 jti 写入黑名单（TTL = 剩余有效期），
+  Redis 不可用时按「未吊销」放行（见 [redis-cache.md](redis-cache.md) 第 5 节）
+- **登录限流依赖 Redis**：按用户名计数，默认 5 次 / 15 分钟；Redis 不可用时不计数
 - **没有刷新令牌**：令牌过期即重新登录（dev 7 天 / prod 24 小时）
 - **没有操作审计**：登录成功/失败只打日志，没有落表
 - **角色只有两档**：没有「按 Agent 授权给某个用户」这种细粒度共享

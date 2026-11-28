@@ -1,7 +1,10 @@
 package com.example.miniaagent.user.api.controller;
 
 import com.example.miniaagent.auth.JwtService;
+import com.example.miniaagent.auth.LoginAttemptLimiter;
+import com.example.miniaagent.auth.TokenBlacklist;
 import com.example.miniaagent.auth.UserContext;
+import com.example.miniaagent.common.exception.BusinessException;
 import com.example.miniaagent.common.response.R;
 import com.example.miniaagent.user.api.dto.LoginRequest;
 import com.example.miniaagent.user.api.dto.RegisterRequest;
@@ -15,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,6 +36,8 @@ public class AuthController {
 
     private final UserService userService;
     private final JwtService jwtService;
+    private final TokenBlacklist tokenBlacklist;
+    private final LoginAttemptLimiter loginAttemptLimiter;
 
     /**
      * 注册并直接登录
@@ -47,13 +53,29 @@ public class AuthController {
 
     /**
      * 登录
+     * <p>
+     * 失败次数按「用户名」在 Redis 里累计，达到阈值直接 429。
+     * 只有凭证错误（401）计数，账号停用（403）不计数。
      *
      * @param request 登录请求
      * @return 令牌与用户信息
      */
     @PostMapping("/login")
     public R<LoginVO> login(@Valid @RequestBody LoginRequest request) {
-        User user = userService.authenticate(request.getUsername(), request.getPassword());
+        loginAttemptLimiter.assertAllowed(request.getUsername());
+
+        User user;
+        try {
+            user = userService.authenticate(request.getUsername(), request.getPassword());
+        } catch (BusinessException e) {
+            if (e.getHttpStatus() != null && e.getHttpStatus() == 401) {
+                loginAttemptLimiter.recordFailure(request.getUsername());
+            }
+            throw e;
+        }
+
+        // 成功即清零：避免「白天输错两次、晚上再错三次」被累积锁死
+        loginAttemptLimiter.reset(request.getUsername());
         userService.touchLastLogin(user.getId());
         user.setLastLoginTime(java.time.LocalDateTime.now());
         return R.success(issue(user));
@@ -75,14 +97,20 @@ public class AuthController {
     /**
      * 退出登录
      * <p>
-     * JWT 是无状态的，服务端没有「作废」这个动作，真正的退出是前端丢弃令牌。
-     * 保留这个接口是为了让前端有一个语义明确的调用点，而不是「退出时什么都不做」。
-     * 若将来需要强制下线，得引入令牌黑名单（Redis + jti），那是另一套成本。
+     * 现在会真正吊销当前令牌：把 jti 写进 Redis 黑名单，TTL 等于令牌剩余有效期。
+     * 之后用这张令牌再请求，拦截器会返回 401。
+     * <p>
+     * 前端即使不调这个接口、只丢弃令牌，也不影响安全性（令牌本身会过期），
+     * 但调了之后「退出」才真正等于「这张令牌立即失效」。
      *
+     * @param authorization 请求头，用于取出待吊销的令牌
      * @return 成功
      */
     @PostMapping("/logout")
-    public R<Void> logout() {
+    public R<Void> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        if (authorization != null && authorization.startsWith("Bearer ")) {
+            tokenBlacklist.revoke(authorization.substring("Bearer ".length()).trim());
+        }
         return R.success();
     }
 

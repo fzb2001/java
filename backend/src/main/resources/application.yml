@@ -6,6 +6,17 @@ spring:
   profiles:
     default: dev
 
+  # Redis：缓存与鉴权状态（令牌吊销 / 登录失败计数）
+  # 连接失败不影响启动（Lettuce 惰性连接），运行期由 RedisCache 降级回数据库
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      # 超时要短：Redis 卡住时不能把请求线程一起拖住
+      timeout: 2s
+      connect-timeout: 2s
+
   # 时间字段统一序列化为 ISO-8601 字符串（前端 types 声明为 string）
   jackson:
     serialization:
@@ -87,6 +98,13 @@ app:
     bootstrap-admin-enabled: ${AUTH_BOOTSTRAP_ADMIN:false}
     bootstrap-admin-username: ${AUTH_BOOTSTRAP_ADMIN_USERNAME:admin}
     bootstrap-admin-password: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:admin123}
+  # 缓存：CACHE_ENABLED=false 时全部短路，便于无 Redis 环境运行
+  cache:
+    enabled: ${CACHE_ENABLED:true}
+    key-prefix: ${CACHE_KEY_PREFIX:mm}
+    # 写入时会主动失效，TTL 只是兜底（例如别人直接改库）
+    conversation-ttl-minutes: ${CACHE_CONVERSATION_TTL_MINUTES:30}
+    agent-ttl-minutes: ${CACHE_AGENT_TTL_MINUTES:10}
   # 会话记忆：窗口只截断、不摘要
   memory:
     window-size: ${MEMORY_WINDOW_SIZE:10}

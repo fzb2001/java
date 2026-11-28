@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.UUID;
 
 /**
  * JWT 签发与校验
@@ -52,6 +53,8 @@ public class JwtService {
         Instant now = Instant.now();
         Instant exp = now.plus(properties.getTokenTtlHours(), ChronoUnit.HOURS);
         return Jwts.builder()
+                // jti 是「服务端退出」的唯一抓手：JWT 本身无状态，只能靠它做吊销标记
+                .id(UUID.randomUUID().toString())
                 .subject(String.valueOf(user.getId()))
                 .claim(CLAIM_USERNAME, user.getUsername())
                 .claim(CLAIM_NICKNAME, user.getNickname())
@@ -82,6 +85,20 @@ public class JwtService {
      * @throws BusinessException 401 令牌无效
      */
     public UserPrincipal parse(String token) {
+        return verify(token).principal();
+    }
+
+    /**
+     * 校验令牌并返回身份 + 令牌元数据
+     * <p>
+     * 拦截器需要 jti 去查吊销名单，退出接口需要过期时间去算黑名单 TTL，
+     * 所以真正的解析逻辑放在这里，{@link #parse} 只是它的薄封装。
+     *
+     * @param token 紧凑格式的 JWT
+     * @return 校验结果
+     * @throws BusinessException 401 令牌无效
+     */
+    public VerifiedToken verify(String token) {
         try {
             Claims claims = Jwts.parser()
                     .verifyWith(key)
@@ -89,11 +106,13 @@ public class JwtService {
                     .parseSignedClaims(token)
                     .getPayload();
             Long userId = Long.valueOf(claims.getSubject());
-            return new UserPrincipal(
+            UserPrincipal principal = new UserPrincipal(
                     userId,
                     claims.get(CLAIM_USERNAME, String.class),
                     claims.get(CLAIM_NICKNAME, String.class),
                     UserRole.of(claims.get(CLAIM_ROLE, String.class)));
+            return new VerifiedToken(principal, claims.getId(),
+                    claims.getExpiration() == null ? Instant.now() : claims.getExpiration().toInstant());
         } catch (JwtException | IllegalArgumentException e) {
             log.debug("JWT 校验失败: {}", e.getMessage());
             throw new BusinessException(401, "登录已过期，请重新登录");

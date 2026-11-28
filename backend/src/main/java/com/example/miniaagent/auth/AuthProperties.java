@@ -45,6 +45,16 @@ public class AuthProperties {
     private String bootstrapAdminPassword = "admin123";
 
     /**
+     * 连续登录失败多少次后锁定
+     */
+    private int loginMaxAttempts = 5;
+
+    /**
+     * 登录失败计数的窗口，也是达到阈值后的锁定时长（分钟）
+     */
+    private int loginLockMinutes = 15;
+
+    /**
      * 启动校验
      * <p>
      * 密钥太短会让 HS256 的实际安全强度下降到一个可离线爆破的量级，
@@ -69,6 +79,9 @@ public class AuthProperties {
             // 也不要造出一个密码为空的账号
             throw new IllegalStateException(
                     "开启 app.auth.bootstrap-admin-enabled 时必须提供 bootstrap-admin-password");
+        }
+        if (loginMaxAttempts <= 0 || loginLockMinutes <= 0) {
+            throw new IllegalStateException("登录限流参数必须大于 0");
         }
         if (jwtSecret.startsWith("dev-only")) {
             log.warn("当前使用开发用 JWT 密钥（app.auth.jwt-secret 默认值），生产环境必须设置 AUTH_JWT_SECRET");

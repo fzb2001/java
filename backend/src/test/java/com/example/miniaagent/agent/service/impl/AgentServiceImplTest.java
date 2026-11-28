@@ -1,5 +1,6 @@
 package com.example.miniaagent.agent.service.impl;
 
+import com.example.miniaagent.agent.cache.AgentCache;
 import com.example.miniaagent.agent.domain.Agent;
 import com.example.miniaagent.agent.domain.repository.AgentRepository;
 import com.example.miniaagent.common.exception.BusinessException;
@@ -12,8 +13,12 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -24,12 +29,63 @@ import static org.mockito.Mockito.when;
 class AgentServiceImplTest {
 
     private AgentRepository agentRepository;
+    private AgentCache agentCache;
     private AgentServiceImpl agentService;
 
     @BeforeEach
     void setUp() {
         agentRepository = mock(AgentRepository.class);
-        agentService = new AgentServiceImpl(agentRepository);
+        agentCache = mock(AgentCache.class);
+        agentService = new AgentServiceImpl(agentRepository, agentCache);
+    }
+
+    @Test
+    void getById_cacheHit_skipsRepository() {
+        Agent cached = agent(1L, "cached");
+        when(agentCache.find(1L)).thenReturn(Optional.of(cached));
+
+        assertSame(cached, agentService.getById(1L));
+        verifyNoInteractions(agentRepository);
+    }
+
+    @Test
+    void getById_cacheMiss_readsDatabaseAndPopulatesCache() {
+        Agent stored = agent(2L, "db");
+        when(agentCache.find(2L)).thenReturn(Optional.empty());
+        when(agentRepository.findById(2L)).thenReturn(Optional.of(stored));
+
+        assertSame(stored, agentService.getById(2L));
+        verify(agentCache).put(stored);
+    }
+
+    @Test
+    void getById_missing_returnsNullWithoutCaching() {
+        when(agentCache.find(9L)).thenReturn(Optional.empty());
+        when(agentRepository.findById(9L)).thenReturn(Optional.empty());
+
+        assertEquals(null, agentService.getById(9L));
+        verify(agentCache, org.mockito.Mockito.never()).put(any());
+    }
+
+    @Test
+    void update_evictsCache() {
+        Agent agent = agent(1L, "NewName");
+        when(agentRepository.update(agent)).thenReturn(1);
+        when(agentRepository.findById(1L)).thenReturn(Optional.of(agent));
+
+        agentService.update(agent);
+
+        // 不失效的话，下一次 getById 拿到的还是旧名字
+        verify(agentCache).evict(1L);
+    }
+
+    @Test
+    void delete_evictsCache() {
+        when(agentRepository.deleteById(1L)).thenReturn(1);
+
+        agentService.deleteById(1L);
+
+        verify(agentCache).evict(1L);
     }
 
     @Test

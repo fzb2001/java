@@ -28,6 +28,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     private static final String PREFIX = "Bearer ";
 
     private final JwtService jwtService;
+    private final TokenBlacklist tokenBlacklist;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -49,11 +50,15 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw new BusinessException(401, "未登录，请先登录");
         }
 
-        UserPrincipal principal = jwtService.parse(token);
-        UserContext.set(principal);
+        VerifiedToken verified = jwtService.verify(token);
+        // 吊销检查放在验签之后：签名都不对的令牌没必要查 Redis
+        if (tokenBlacklist.isRevoked(verified.tokenId())) {
+            throw new BusinessException(401, "登录已失效，请重新登录");
+        }
+
+        UserContext.set(verified.principal());
         return true;
     }
-
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
                                 Object handler, Exception ex) {

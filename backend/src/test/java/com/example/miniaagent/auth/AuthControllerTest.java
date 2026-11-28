@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,15 +37,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
 
     private UserService userService;
+    private TokenBlacklist tokenBlacklist;
+    private LoginAttemptLimiter loginAttemptLimiter;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         userService = mock(UserService.class);
+        tokenBlacklist = mock(TokenBlacklist.class);
+        loginAttemptLimiter = mock(LoginAttemptLimiter.class);
 
         AuthProperties properties = new AuthProperties();
         properties.setJwtSecret("test-secret-0123456789-0123456789-abcdef");
-        AuthController controller = new AuthController(userService, new JwtService(properties));
+        AuthController controller = new AuthController(userService, new JwtService(properties),
+                tokenBlacklist, loginAttemptLimiter);
 
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
@@ -90,6 +96,48 @@ class AuthControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(401))
                 .andExpect(jsonPath("$.msg").value("用户名或密码错误"));
+
+        verify(loginAttemptLimiter).recordFailure("alice");
+    }
+
+    @Test
+    void login_disabledAccount_doesNotCountAsCredentialFailure() throws Exception {
+        when(userService.authenticate(eq("alice"), anyString()))
+                .thenThrow(new BusinessException(403, "账号已停用，请联系管理员"));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"secret123\"}"))
+                .andExpect(status().isForbidden());
+
+        // 403 不是「猜错密码」，计入限流会让停用账号永远看不到正确提示
+        verify(loginAttemptLimiter, never()).recordFailure(anyString());
+    }
+
+    @Test
+    void login_lockedOut_returns429BeforeTouchingDatabase() throws Exception {
+        org.mockito.Mockito.doThrow(new BusinessException(429, "登录失败次数过多，请 15 分钟后再试"))
+                .when(loginAttemptLimiter).assertAllowed("alice");
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"secret123\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(429));
+
+        verify(userService, never()).authenticate(anyString(), anyString());
+    }
+
+    @Test
+    void login_success_resetsFailureCounter() throws Exception {
+        when(userService.authenticate("alice", "secret123")).thenReturn(user());
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"secret123\"}"))
+                .andExpect(status().isOk());
+
+        verify(loginAttemptLimiter).reset("alice");
     }
 
     @Test
@@ -149,10 +197,22 @@ class AuthControllerTest {
     }
 
     @Test
-    void logout_returnsSuccess() throws Exception {
-        mockMvc.perform(post("/api/auth/logout"))
+    void logout_revokesBearerToken() throws Exception {
+        mockMvc.perform(post("/api/auth/logout")
+                        .header("Authorization", "Bearer token-abc"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
+
+        // 没有这一步，「退出」只是前端丢令牌，旧令牌能一直用到过期
+        verify(tokenBlacklist).revoke("token-abc");
+    }
+
+    @Test
+    void logout_withoutHeader_isNoop() throws Exception {
+        mockMvc.perform(post("/api/auth/logout"))
+                .andExpect(status().isOk());
+
+        verify(tokenBlacklist, never()).revoke(anyString());
     }
 
     private User user() {

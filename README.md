@@ -16,6 +16,7 @@
 | V2 · M4 | Multi-Agent：两个 Agent 串行协作 | 完成 |
 | V3 | 工具循环：每轮回看工具结果、模型自判收尾（见 ADR-012） | 完成 |
 | V3 · 用户体系 | 注册 / 登录（JWT）、Agent / 会话 / 轨迹按用户隔离（见 ADR-013） | 完成 |
+| V3 · Redis | 令牌吊销、登录限流、会话窗口与 Agent 缓存（见 ADR-014） | 完成 |
 
 里程碑定义见 [docs/PRD.md](docs/PRD.md)。
 
@@ -53,7 +54,21 @@ mysql -uroot -p < backend/src/main/resources/db/schema.sql
 
 `schema.sql` 不会随应用启动自动执行（脚本内含 `CREATE DATABASE`，交给手工初始化更可控）。
 
-### 2. 启动后端
+### 2. 启动 Redis（可选，但推荐）
+
+令牌吊销、登录限流、会话窗口缓存都依赖 Redis：
+
+```bash
+redis-server                   # 默认 localhost:6379，无密码即可
+```
+
+连接信息可用 `REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD` 覆盖。
+
+**没有 Redis 也能跑**：应用启动时不会连 Redis，运行期读不到就回源数据库，
+只在日志里打一条降级告警。此时「退出登录立即失效」「登录失败限流」不生效。
+想显式关掉可设 `CACHE_ENABLED=false`。
+
+### 3. 启动后端
 
 ```bash
 cd backend
@@ -78,7 +93,7 @@ JWT 密钥开发环境有默认值，生产必须显式注入，否则拒绝启�
 export AUTH_JWT_SECRET=<至少 32 字符的随机串>
 ```
 
-### 3. 配置 LLM
+### 4. 配置 LLM
 
 后端没有规则兜底，**LLM 不可用时规划会直接失败**。开发环境默认走智谱开放平台（GLM-4.7）：
 
@@ -99,7 +114,7 @@ export LLM_MODEL=qwen2.5-coder:1.5b
 
 生产 profile 强制要求显式给出 `LLM_BASE_URL` 与密钥，缺失会在启动时失败。
 
-### 4. 启动前端
+### 5. 启动前端
 
 ```bash
 cd frontend
@@ -124,7 +139,8 @@ backend/src/main/java/com/example/miniaagent/
 ├─ reflection/  失败后判定重试 / 换工具 / 放弃
 ├─ orchestration/ 多 Agent 串行协作
 ├─ user/        账号：注册、登录校验、资料与密码修改
-├─ auth/        JWT 签发校验、请求拦截器、UserContext
+├─ auth/        JWT 签发校验、请求拦截器、UserContext、令牌吊销、登录限流
+├─ cache/       Redis 门面、键约定、失败降级
 ├─ event/       领域事件总线（为可观测与后续协作预留）
 └─ common/      统一响应 R、全局异常处理、CORS、MDC
 
@@ -143,8 +159,8 @@ frontend/src/
 |---|---|
 | [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
 | [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
-| [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-013 |
-| [docs/design/](docs/design/) | 模块设计：agent-loop / user-auth / agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
+| [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-014 |
+| [docs/design/](docs/design/) | 模块设计：agent-loop / user-auth / redis-cache / agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
 | [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
 
 ## 已知限制
@@ -160,6 +176,8 @@ frontend/src/
   不做「结果是否充分」的成功路径评审
 - 前端 Element Plus 全量引入，主包约 1 MB
 - dev profile 的数据库口令与 CORS `*` 仅为本地便利，生产必须走环境变量白名单
-- 用户体系没有令牌吊销与刷新：退出只是前端丢弃令牌，旧令牌过期前仍有效；
-  也没有登录失败限流与操作审计
+- 用户体系没有令牌刷新：过期即重新登录；吊销与登录限流依赖 Redis，
+  Redis 不可用时自动降级（吊销失效、限流不计数）
+- Redis 未开持久化时重启会丢黑名单与失败计数，已退出令牌会复活到过期
+- 会话缓存 TTL 30 分钟、Agent 缓存 10 分钟：绕过应用直接改库时存在最长 TTL 的不同步窗口
 - 平台内置 Agent（`owner_id` 为空）对所有登录用户可见可用，普通用户不能修改
