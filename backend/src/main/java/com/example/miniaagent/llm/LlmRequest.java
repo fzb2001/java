@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * LLM 请求
@@ -25,9 +26,16 @@ public class LlmRequest {
     private String model;
 
     /**
-     * 对话消息列表（system / user / assistant）
+     * 对话消息列表（system / user / assistant / tool）
      */
     private List<LlmMessage> messages;
+
+    /**
+     * 可用工具声明（OpenAI tools 数组格式）
+     * <p>
+     * 为空时退化为纯对话请求，行为与引入工具循环之前完全一致。
+     */
+    private List<Map<String, Object>> tools;
 
     /**
      * 采样温度
@@ -41,6 +49,9 @@ public class LlmRequest {
 
     /**
      * 是否要求返回 JSON 对象（部分兼容端点支持 response_format）
+     * <p>
+     * 与 {@link #tools} 互斥使用：JSON 模式用于「让模型吐结构化计划」，
+     * 工具模式由模型自己决定输出形态。
      */
     private boolean jsonMode;
 }

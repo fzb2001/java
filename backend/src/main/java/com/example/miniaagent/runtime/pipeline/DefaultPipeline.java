@@ -7,6 +7,7 @@ import com.example.miniaagent.event.EventBus;
 import com.example.miniaagent.event.ExecutionPlanCompletedEvent;
 import com.example.miniaagent.event.PlanStepCompletedEvent;
 import com.example.miniaagent.event.PlanStepStartedEvent;
+import com.example.miniaagent.loop.AgentLoopExecutor;
 import com.example.miniaagent.planner.model.ExecutionPlan;
 import com.example.miniaagent.planner.model.PlanStatus;
 import com.example.miniaagent.planner.model.PlanStep;
@@ -69,16 +70,30 @@ public class DefaultPipeline implements Pipeline {
     private final ToolSelector toolSelector;
     private final EventBus eventBus;
     private final ReflectionPort reflection;
+    /**
+     * 工具循环执行器；为 null 表示未装配（单测或循环关闭），此时只走节点模式
+     */
+    private final AgentLoopExecutor agentLoop;
 
     @Autowired
     public DefaultPipeline(List<PipelineNode> nodes, ToolRegistry toolRegistry,
-                           ToolSelector toolSelector, EventBus eventBus, ReflectionPort reflection) {
+                           ToolSelector toolSelector, EventBus eventBus, ReflectionPort reflection,
+                           AgentLoopExecutor agentLoop) {
         // 节点在构造期确定（由 Spring 注入），运行期不允许增删，避免并发修改单例状态
         this.nodes = List.copyOf(nodes);
         this.toolRegistry = toolRegistry;
         this.toolSelector = toolSelector;
         this.eventBus = eventBus;
         this.reflection = reflection;
+        this.agentLoop = agentLoop;
+    }
+
+    /**
+     * 测试用构造器：不启用循环，只走节点模式
+     */
+    public DefaultPipeline(List<PipelineNode> nodes, ToolRegistry toolRegistry,
+                           ToolSelector toolSelector, EventBus eventBus, ReflectionPort reflection) {
+        this(nodes, toolRegistry, toolSelector, eventBus, reflection, null);
     }
 
     /**
@@ -91,7 +106,7 @@ public class DefaultPipeline implements Pipeline {
      */
     public DefaultPipeline(List<PipelineNode> nodes, ToolRegistry toolRegistry,
                            ToolSelector toolSelector, EventBus eventBus) {
-        this(nodes, toolRegistry, toolSelector, eventBus, ReflectionPort.noop());
+        this(nodes, toolRegistry, toolSelector, eventBus, ReflectionPort.noop(), null);
     }
 
     @PostConstruct
@@ -109,6 +124,14 @@ public class DefaultPipeline implements Pipeline {
 
     @Override
     public RuntimeResult execute(Agent agent, AgentContext context, RuntimeResult result) {
+        // 循环模式：模型每轮看到上一步结果再决定下一步，由模型自己判断收尾。
+        // 这里直接返回，跳过 MemoryLoad / Planner / Executor / Responder 四个节点——
+        // 记忆的读写由循环执行器自己完成，语义与两个记忆节点一致。
+        if (agentLoop != null && agentLoop.isEnabled()) {
+            log.info("========== Pipeline 进入工具循环模式 ==========");
+            return agentLoop.execute(agent, context, result);
+        }
+
         log.info("========== Pipeline 开始执行（节点模式） ==========");
         log.info("节点总数: {}", nodes.size());
 

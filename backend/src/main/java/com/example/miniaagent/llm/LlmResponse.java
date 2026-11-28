@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * LLM 响应
  * <p>
@@ -35,4 +37,12 @@ public class LlmResponse {
      * token 使用量
      */
     private LlmUsage usage;
+
+    /**
+     * 模型请求的工具调用；为空表示模型本轮直接作答（即认为任务收尾）
+     * <p>
+     * 循环执行器据此判断「继续调工具」还是「结束」——这是模型自行收尾的判据，
+     * 不依赖任何本地状态或轮次猜测。
+     */
+    private List<LlmToolCall> toolCalls;
 }

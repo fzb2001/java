@@ -66,6 +66,17 @@ app:
     answer-enabled: ${LLM_ANSWER_ENABLED:true}
     # 拼进提示词的历史对话字符预算（超出丢弃最旧；<=0 表示不带历史）
     history-max-chars: ${LLM_HISTORY_MAX_CHARS:1200}
+  # 工具循环（V3 主执行路径）：模型每轮看到工具结果再决定下一步，由模型自己判断收尾
+  # 关闭后回退到 V1 的计划模式（LLM 一次性出计划 + 固定步执行），便于对照排查
+  loop:
+    enabled: ${AGENT_LOOP_ENABLED:true}
+    # 一次模型调用算一轮，一轮可含多个工具调用
+    max-turns: ${AGENT_LOOP_MAX_TURNS:8}
+    # 跨轮累计的工具调用上限，防止单轮并行刷满
+    max-tool-calls: ${AGENT_LOOP_MAX_TOOL_CALLS:20}
+    # 单次工具结果回灌给模型的最大字符数（超出截断）
+    max-tool-result-chars: ${AGENT_LOOP_MAX_TOOL_RESULT_CHARS:4000}
+    temperature: ${AGENT_LOOP_TEMPERATURE:0.2}
   # 会话记忆：窗口只截断、不摘要
   memory:
     window-size: ${MEMORY_WINDOW_SIZE:10}

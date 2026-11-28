@@ -3,6 +3,7 @@ package com.example.miniaagent.llm.stream;
 import com.example.miniaagent.llm.LlmException;
 import com.example.miniaagent.llm.LlmResponse;
 import com.example.miniaagent.llm.LlmStreamHandler;
+import com.example.miniaagent.llm.LlmToolCall;
 import com.example.miniaagent.llm.LlmUsage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +13,8 @@ import org.springframework.util.StringUtils;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * OpenAI 兼容端点的 SSE 流式响应解析器
@@ -130,26 +133,59 @@ public class SseStreamParser {
         try {
             JsonNode root = objectMapper.readTree(raw);
             JsonNode choice = root.path("choices").path(0);
-            String content = choice.path("message").path("content").asText(null);
-            if (!StringUtils.hasText(content)) {
+            JsonNode message = choice.path("message");
+            String content = message.path("content").asText(null);
+            List<LlmToolCall> toolCalls = parseToolCalls(message.path("tool_calls"));
+            if (!StringUtils.hasText(content) && toolCalls.isEmpty()) {
                 // 带上现场：推理模型常把 token 预算耗在 reasoning_content 上导致 content 为空，
                 // finish_reason=length 与 reasoning 长度是判断这一点的唯一依据
                 throw new LlmException("LLM 返回内容为空（finish_reason="
                         + choice.path("finish_reason").asText("null")
-                        + ", reasoning_len=" + choice.path("message").path("reasoning_content").asText("").length()
+                        + ", reasoning_len=" + message.path("reasoning_content").asText("").length()
                         + "）；原始响应: " + echo(raw));
             }
+            // 工具调用轮次允许 content 为空：模型只发起调用，不附带文本
             return LlmResponse.builder()
-                    .content(content)
+                    .content(content == null ? "" : content)
                     .model(root.path("model").asText(defaultModel))
                     .finishReason(choice.path("finish_reason").asText(null))
                     .usage(parseUsage(root))
+                    .toolCalls(toolCalls)
                     .build();
         } catch (LlmException e) {
             throw e;
         } catch (Exception e) {
             throw new LlmException("LLM 响应解析失败: " + e.getMessage() + "；原始响应: " + echo(raw), e);
         }
+    }
+
+    /**
+     * 解析 {@code message.tool_calls}
+     * <p>
+     * 容忍缺 id 的端点（少数网关会省略）：缺失时生成稳定占位 ID，
+     * 否则回灌结果时无法与调用配对，模型会认为「工具没被调用过」而重复调用。
+     */
+    private List<LlmToolCall> parseToolCalls(JsonNode node) {
+        if (node == null || !node.isArray() || node.isEmpty()) {
+            return List.of();
+        }
+        List<LlmToolCall> calls = new ArrayList<>(node.size());
+        int index = 0;
+        for (JsonNode item : node) {
+            JsonNode function = item.path("function");
+            String name = function.path("name").asText(null);
+            if (!StringUtils.hasText(name)) {
+                log.warn("跳过没有函数名的 tool_call: {}", abbreviate(item.toString()));
+                continue;
+            }
+            String id = item.path("id").asText(null);
+            if (!StringUtils.hasText(id)) {
+                id = "call_" + index;
+            }
+            calls.add(new LlmToolCall(id, name, function.path("arguments").asText("{}")));
+            index++;
+        }
+        return calls;
     }
 
     private String echo(String raw) {

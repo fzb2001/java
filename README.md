@@ -14,6 +14,7 @@
 | V2 · M2 | Trace：轨迹落库 + 查询 API + 前端时间线 | 完成 |
 | V2 · M3 | Reflection：失败后判重试 / 换工具 / 放弃 | 完成 |
 | V2 · M4 | Multi-Agent：两个 Agent 串行协作 | 完成 |
+| V3 | 工具循环：每轮回看工具结果、模型自判收尾（见 ADR-012） | 完成 |
 
 里程碑定义见 [docs/PRD.md](docs/PRD.md)。
 
@@ -22,13 +23,22 @@
 ```
 POST /api/runtime/stream
   └─ RuntimeController → DefaultAgentRuntime → DefaultRuntimeLifecycle
-       └─ DefaultPipeline.execute()  按 @Order 串联节点
-            MemoryLoadNode(0)     加载历史窗口 + 跨轮事实
-            PlannerNode(1)        LLM 判断是否需要工具 → ExecutionPlan
-            ExecutorNode(2)       逐步执行计划（Capability → Tool 两阶段解析）
-            ResponderNode(3)      LLM 基于步骤结果流式作答
-            MemoryPersistNode(4)  落库 user / assistant 消息
+       └─ DefaultPipeline.execute()
+            └─ 循环模式（默认，app.loop.enabled=true）
+                 AgentLoopExecutor    加载历史 → [模型调用工具 → 结果回灌]* → 模型收尾作答
+                                      → 落库 user / assistant
+
+            └─ 计划模式（app.loop.enabled=false，回退对照）
+                 MemoryLoadNode(0)     加载历史窗口 + 跨轮事实
+                 PlannerNode(1)        LLM 一次性产出 ExecutionPlan
+                 ExecutorNode(2)       逐步执行（Capability → Tool 两阶段解析）
+                 ResponderNode(3)      LLM 基于步骤结果流式作答
+                 MemoryPersistNode(4)  落库 user / assistant 消息
 ```
+
+循环模式下**下一步做什么由模型在看到上一步结果后决定**，代码只提供工具、预算与记录；
+收尾判据只有一条：模型本轮不再返回 `tool_calls`。设计细节见
+[docs/design/agent-loop.md](docs/design/agent-loop.md)。
 
 关键约束：节点之间**只通过 `AgentContext` 共享数据**，不直接互相调用；阶段状态随请求隔离，不存在单例可变状态。
 
@@ -114,7 +124,7 @@ frontend/src/
 | [docs/PRD.md](docs/PRD.md) | V2 里程碑与验收标准（权威） |
 | [docs/principles.md](docs/principles.md) | AP-001 ~ AP-038 架构原则 |
 | [docs/adr/](docs/adr/) | 跨模块决策记录 ADR-001 ~ ADR-011 |
-| [docs/design/](docs/design/) | 模块设计：agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
+| [docs/design/](docs/design/) | 模块设计：agent-loop / agent-context / lifecycle / execution-plan / pipeline / planner / memory / tool / trace / reflection / multi-agent |
 | [docs/archive/](docs/archive/) | 历史快照，**不再维护**，与代码冲突时以代码为准 |
 
 ## 已知限制
@@ -123,6 +133,8 @@ frontend/src/
 - 排查依赖单次规划：计划读不到上一步返回值，因此没有「先看清单再决定查哪台」的自适应排查
 - 测试全部是单元测试与 standalone MockMvc，**没有 `@SpringBootTest`**，也没有 MySQL 集成测试
 - 轨迹只追加不清理，暂无归档策略
+- 循环模式下回答是**整段推送**（非逐 token 流式），且每轮都重发工具声明，8 步排查约 2.2 万 prompt token
+- 循环模式的工具参数由模型自由生成，可能把多个工具输出合并成一个对象；靠工具侧类型校验拒收兜底
 - 多 Agent 只支持串行（≤5 个阶段），职责区分依赖提示词，没有 action 级权限；阶段间只传文本
 - Reflection 只在步骤失败时介入（重试 / 换工具 / 放弃，整条执行最多 1 次），
   不做「结果是否充分」的成功路径评审

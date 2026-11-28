@@ -137,6 +137,10 @@ public class OpenAiCompatibleClient implements LlmClient {
         if (request.isJsonMode()) {
             body.put("response_format", Map.of("type", "json_object"));
         }
+        // 工具声明只在显式传入时发送：规划模式（纯 JSON 输出）不带该字段，避免端点行为漂移
+        if (request.getTools() != null && !request.getTools().isEmpty()) {
+            body.put("tools", request.getTools());
+        }
         // 只在不允许思考时发送该字段；开启（默认）时不发，避免不支持它的端点报错
         if (!properties.isThinkingEnabled()) {
             body.put("thinking", Map.of("type", "disabled"));
@@ -166,15 +170,50 @@ public class OpenAiCompatibleClient implements LlmClient {
         }
     }
 
-    private List<Map<String, String>> toWireMessages(List<LlmMessage> messages) {
+    /**
+     * 消息序列化
+     * <p>
+     * 三种形态必须分开处理，不能统一成 {@code {role, content}}：
+     * <ul>
+     *   <li>assistant 发起调用：必须带 {@code tool_calls}，否则下一轮模型看不到自己调过什么</li>
+     *   <li>tool 结果：必须带 {@code tool_call_id}，协议靠它配对</li>
+     *   <li>普通消息：保持两字段，避免部分端点对多余空字段报错</li>
+     * </ul>
+     */
+    private List<Map<String, Object>> toWireMessages(List<LlmMessage> messages) {
         if (messages == null || messages.isEmpty()) {
             throw new LlmException("LLM 请求缺少 messages");
         }
-        return messages.stream()
-                .map(message -> Map.of(
-                        "role", message.getRole() == null ? "user" : message.getRole(),
-                        "content", message.getContent() == null ? "" : message.getContent()))
-                .toList();
+        List<Map<String, Object>> wire = new java.util.ArrayList<>(messages.size());
+        for (LlmMessage message : messages) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("role", message.getRole() == null ? "user" : message.getRole());
+            item.put("content", message.getContent() == null ? "" : message.getContent());
+            if (message.getToolCalls() != null && !message.getToolCalls().isEmpty()) {
+                item.put("tool_calls", toWireToolCalls(message.getToolCalls()));
+            }
+            if (StringUtils.hasText(message.getToolCallId())) {
+                item.put("tool_call_id", message.getToolCallId());
+            }
+            wire.add(item);
+        }
+        return wire;
+    }
+
+    private List<Map<String, Object>> toWireToolCalls(List<LlmToolCall> toolCalls) {
+        List<Map<String, Object>> wire = new java.util.ArrayList<>(toolCalls.size());
+        for (LlmToolCall call : toolCalls) {
+            Map<String, Object> function = new LinkedHashMap<>();
+            function.put("name", call.getName());
+            function.put("arguments", StringUtils.hasText(call.getArguments()) ? call.getArguments() : "{}");
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", StringUtils.hasText(call.getId()) ? call.getId() : "call_0");
+            item.put("type", "function");
+            item.put("function", function);
+            wire.add(item);
+        }
+        return wire;
     }
 
     /**
