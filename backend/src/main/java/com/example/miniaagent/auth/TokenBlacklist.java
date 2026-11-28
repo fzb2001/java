@@ -54,7 +54,7 @@ public class TokenBlacklist {
                 return;
             }
 
-            cache.put(keys.revokedToken(verified.tokenId()), "1", Duration.ofSeconds(remainingSeconds));
+            cache.putRaw(keys.revokedToken(verified.tokenId()), "1", Duration.ofSeconds(remainingSeconds));
             log.info("令牌已吊销: userId={}, jti={}, 剩余 {} 秒",
                     verified.principal().id(), verified.tokenId(), remainingSeconds);
         } catch (BusinessException e) {

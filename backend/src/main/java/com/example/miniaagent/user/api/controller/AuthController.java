@@ -1,7 +1,9 @@
 package com.example.miniaagent.user.api.controller;
 
+import com.example.miniaagent.auth.IssuedToken;
 import com.example.miniaagent.auth.JwtService;
 import com.example.miniaagent.auth.LoginAttemptLimiter;
+import com.example.miniaagent.auth.SessionRegistry;
 import com.example.miniaagent.auth.TokenBlacklist;
 import com.example.miniaagent.auth.UserContext;
 import com.example.miniaagent.common.exception.BusinessException;
@@ -38,6 +40,7 @@ public class AuthController {
     private final JwtService jwtService;
     private final TokenBlacklist tokenBlacklist;
     private final LoginAttemptLimiter loginAttemptLimiter;
+    private final SessionRegistry sessionRegistry;
 
     /**
      * 注册并直接登录
@@ -116,15 +119,20 @@ public class AuthController {
 
     /**
      * 构造登录返回
+     * <p>
+     * 签发即登记：把 jti 写成该账号的「当前会话」，旧的 jti 自然失效。
+     * 注册走的也是这里，所以「注册后自动登录」同样遵守单会话。
      *
      * @param user 用户
      * @return 令牌 + 用户
      */
     private LoginVO issue(User user) {
+        IssuedToken issued = jwtService.issue(user);
+        sessionRegistry.register(user.getId(), issued);
         return LoginVO.builder()
-                .token(jwtService.issue(user))
+                .token(issued.token())
                 .tokenType("Bearer")
-                .expiresAt(jwtService.expiresAtMillis())
+                .expiresAt(issued.expiresAt().toEpochMilli())
                 .user(UserVO.from(user))
                 .build();
     }

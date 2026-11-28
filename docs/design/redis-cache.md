@@ -22,6 +22,7 @@ V3 之前没有需要跨请求、跨实例保存的**短期状态**：会话在 
 | `mm:conv:msgs:<conversationId>` | 最近 200 条消息（JSON 数组） | 30 分钟 | 追加消息时主动删键 |
 | `mm:agent:<agentId>` | Agent 元数据（JSON） | 10 分钟 | 更新 / 删除时主动删键 |
 | `mm:auth:revoked:<jti>` | 已吊销令牌标记 | 令牌剩余有效期 | 自然过期 |
+| `mm:auth:session:<userId>` | 该账号当前有效的 jti | 最新令牌剩余有效期 | 新登录覆盖 |
 | `mm:auth:login-fail:<username>` | 连续失败次数 | 15 分钟（滑动窗口内不续期） | 登录成功时删键 |
 
 `conversationId` 是 UUID、`jti` 也是 UUID，不需要再哈希；
@@ -62,6 +63,7 @@ recentMessages(id) → 缓存命中直接返回，未命中查库(findRecent(id,
 | 场景 | Redis 正常 | Redis 不可用 |
 |---|---|---|
 | 校验已吊销令牌 | 401 | **放行**（fail-open） |
+| 校验是否当前会话 | jti 不匹配则 401 | **放行**（read 不到记录） |
 | 登录失败计数 | 达阈值 429 | 不计数，允许尝试 |
 
 为什么选 fail-open 而不是 fail-closed：fail-closed 意味着 Redis 一挂，

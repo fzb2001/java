@@ -46,12 +46,12 @@ class TokenBlacklistTest {
 
     @Test
     void revoke_validToken_storesJtiWithRemainingTtl() {
-        String token = jwtService.issue(user());
+        String token = jwtService.issue(user()).token();
 
         blacklist.revoke(token);
 
         // 键里带 jti，值任意，TTL 应接近 2 小时但严格小于它
-        verify(cache).put(
+        verify(cache).putRaw(
                 org.mockito.ArgumentMatchers.startsWith("mm:auth:revoked:"),
                 eq("1"),
                 org.mockito.ArgumentMatchers.argThat(ttl ->
@@ -63,11 +63,11 @@ class TokenBlacklistTest {
         AuthProperties expired = new AuthProperties();
         expired.setJwtSecret("test-secret-0123456789-0123456789-abcdef");
         expired.setTokenTtlHours(-1);
-        String expiredToken = new JwtService(expired).issue(user());
+        String expiredToken = new JwtService(expired).issue(user()).token();
 
         blacklist.revoke(expiredToken);
 
-        verify(cache, never()).put(anyString(), any(), any());
+        verify(cache, never()).putRaw(anyString(), any(), any());
     }
 
     @Test

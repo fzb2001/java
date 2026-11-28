@@ -55,6 +55,13 @@ public class AuthProperties {
     private int loginLockMinutes = 15;
 
     /**
+     * 是否启用单账号单会话（新登录踢掉旧会话）
+     * <p>
+     * 关闭后同一账号可以在多台设备同时在线，只保留黑名单吊销能力。
+     */
+    private boolean singleSessionEnabled = true;
+
+    /**
      * 启动校验
      * <p>
      * 密钥太短会让 HS256 的实际安全强度下降到一个可离线爆破的量级，

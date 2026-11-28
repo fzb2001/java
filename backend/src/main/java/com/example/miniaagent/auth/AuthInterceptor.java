@@ -29,6 +29,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private final JwtService jwtService;
     private final TokenBlacklist tokenBlacklist;
+    private final SessionRegistry sessionRegistry;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -54,6 +55,10 @@ public class AuthInterceptor implements HandlerInterceptor {
         // 吊销检查放在验签之后：签名都不对的令牌没必要查 Redis
         if (tokenBlacklist.isRevoked(verified.tokenId())) {
             throw new BusinessException(401, "登录已失效，请重新登录");
+        }
+        // 单账号单会话：这张令牌不是该账号最近一次登录签发的，说明已被顶掉
+        if (!sessionRegistry.isCurrent(verified.principal().id(), verified.tokenId())) {
+            throw new BusinessException(401, "账号已在其他设备登录，请重新登录");
         }
 
         UserContext.set(verified.principal());

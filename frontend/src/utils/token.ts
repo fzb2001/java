@@ -63,3 +63,39 @@ export function clearAuth(): void {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
 }
+
+/** 401 跳转前暂存提示语的键 */
+const NOTICE_KEY = 'mini-agent.auth-notice'
+
+/**
+ * 暂存一条「为什么被踢」的提示，登录页读取后展示一次
+ * <p>
+ * 用 sessionStorage 而不是 query 参数：提示语是给人看的，
+ * 放在 URL 里既难看又会被用户复制分享出去。
+ *
+ * @param message 提示语
+ */
+export function setAuthNotice(message: string): void {
+  try {
+    sessionStorage.setItem(NOTICE_KEY, message)
+  } catch {
+    // 隐私模式下 sessionStorage 可能不可写，提示语丢了不影响主流程
+  }
+}
+
+/**
+ * 取出并清除提示语
+ *
+ * @returns 提示语；没有则返回 null
+ */
+export function takeAuthNotice(): string | null {
+  try {
+    const value = sessionStorage.getItem(NOTICE_KEY)
+    if (value) {
+      sessionStorage.removeItem(NOTICE_KEY)
+    }
+    return value
+  } catch {
+    return null
+  }
+}

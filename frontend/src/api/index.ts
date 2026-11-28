@@ -11,7 +11,7 @@ import type {
   RegisterPayload,
   TraceDetail
 } from '@/types'
-import { clearAuth, getToken } from '@/utils/token'
+import { clearAuth, getToken, setAuthNotice } from '@/utils/token'
 import { API_BASE } from './base'
 
 const instance = axios.create({
@@ -34,10 +34,15 @@ function businessError(message: string, data?: unknown): Error {
  * <p>
  * 不能直接用 router（router → store → api 会成环），所以走整页跳转。
  * 登录页本身也会返回 401（密码错误），必须排除，否则会陷入刷新循环。
+ *
+ * @param message 后端给的失效原因（如「账号已在其他设备登录」），登录页会展示一次
  */
-function handleUnauthorized(): void {
+function handleUnauthorized(message?: string): void {
   clearAuth()
   if (window.location.pathname.startsWith('/login')) return
+  if (message) {
+    setAuthNotice(message)
+  }
   const redirect = encodeURIComponent(window.location.pathname + window.location.search)
   window.location.replace(`/login?redirect=${redirect}`)
 }
@@ -61,11 +66,12 @@ instance.interceptors.response.use(
     return response
   },
   (error) => {
+    const body = error?.response?.data as ApiResponse | undefined
     if (error?.response?.status === 401) {
-      handleUnauthorized()
+      // 带上后端的原因：被新登录顶掉时提示「账号已在其他设备登录」，而不是静默跳转
+      handleUnauthorized(body?.msg)
     }
     // HTTP 4xx/5xx 走这里：优先透出后端响应体里的业务错误信息与执行详情
-    const body = error?.response?.data as ApiResponse | undefined
     return Promise.reject(businessError(body?.msg || error?.message || '请求失败', body?.data))
   }
 )

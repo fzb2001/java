@@ -7,7 +7,7 @@ import type {
   StreamStartPayload,
   StreamStepPayload
 } from '@/types'
-import { clearAuth, getToken } from '@/utils/token'
+import { clearAuth, getToken, setAuthNotice } from '@/utils/token'
 import { API_BASE } from './base'
 
 /**
@@ -68,6 +68,7 @@ export async function streamRuntimeExecute(
   if (!response.ok || !response.body) {
     if (response.status === 401) {
       clearAuth()
+      setAuthNotice('登录已过期，请重新登录')
       const redirect = encodeURIComponent(window.location.pathname + window.location.search)
       window.location.replace(`/login?redirect=${redirect}`)
     }

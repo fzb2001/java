@@ -94,6 +94,8 @@ app:
     jwt-secret: ${AUTH_JWT_SECRET:dev-only-change-me-mini-agent-secret-48bytes}
     # 令牌有效期（小时），默认 7 天
     token-ttl-hours: ${AUTH_TOKEN_TTL_HOURS:168}
+    # 单账号单会话：新登录会把旧令牌顶掉（旧令牌下次请求返回 401）
+    single-session-enabled: ${AUTH_SINGLE_SESSION:true}
     # 是否在启动时确保管理员账号存在（仅当账号不存在时创建，不会重置已有密码）
     bootstrap-admin-enabled: ${AUTH_BOOTSTRAP_ADMIN:false}
     bootstrap-admin-username: ${AUTH_BOOTSTRAP_ADMIN_USERNAME:admin}

@@ -39,6 +39,7 @@ class AuthControllerTest {
     private UserService userService;
     private TokenBlacklist tokenBlacklist;
     private LoginAttemptLimiter loginAttemptLimiter;
+    private SessionRegistry sessionRegistry;
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -46,11 +47,12 @@ class AuthControllerTest {
         userService = mock(UserService.class);
         tokenBlacklist = mock(TokenBlacklist.class);
         loginAttemptLimiter = mock(LoginAttemptLimiter.class);
+        sessionRegistry = mock(SessionRegistry.class);
 
         AuthProperties properties = new AuthProperties();
         properties.setJwtSecret("test-secret-0123456789-0123456789-abcdef");
         AuthController controller = new AuthController(userService, new JwtService(properties),
-                tokenBlacklist, loginAttemptLimiter);
+                tokenBlacklist, loginAttemptLimiter, sessionRegistry);
 
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
@@ -83,6 +85,8 @@ class AuthControllerTest {
 
         // 登录时间属于统计，应该记
         verify(userService).touchLastLogin(1L);
+        // 单会话：每次签发都要把 jti 登记为当前会话，否则旧令牌不会被顶掉
+        verify(sessionRegistry).register(eq(1L), any(com.example.miniaagent.auth.IssuedToken.class));
     }
 
     @Test

@@ -33,7 +33,7 @@ class JwtServiceTest {
     void issueThenParse_roundTripsIdentity() {
         User user = user(7L, "Alice", "ADMIN");
 
-        UserPrincipal principal = jwtService.parse(jwtService.issue(user));
+        UserPrincipal principal = jwtService.parse(jwtService.issue(user).token());
 
         assertEquals(7L, principal.id());
         assertEquals("alice", principal.username());
@@ -43,7 +43,7 @@ class JwtServiceTest {
 
     @Test
     void parse_tamperedToken_throws401() {
-        String token = jwtService.issue(user(1L, "alice", "USER"));
+        String token = jwtService.issue(user(1L, "alice", "USER")).token();
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> jwtService.parse(token + "x"));
@@ -56,7 +56,7 @@ class JwtServiceTest {
     void parse_tokenSignedByAnotherKey_throws401() {
         AuthProperties other = new AuthProperties();
         other.setJwtSecret("another-secret-0123456789-0123456789-zzzz");
-        String foreignToken = new JwtService(other).issue(user(1L, "alice", "USER"));
+        String foreignToken = new JwtService(other).issue(user(1L, "alice", "USER")).token();
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> jwtService.parse(foreignToken));
@@ -68,7 +68,7 @@ class JwtServiceTest {
     void parse_expiredToken_throws401() {
         properties.setTokenTtlHours(-1);
         JwtService expiredIssuer = new JwtService(properties);
-        String expired = expiredIssuer.issue(user(1L, "alice", "USER"));
+        String expired = expiredIssuer.issue(user(1L, "alice", "USER")).token();
 
         BusinessException e = assertThrows(BusinessException.class, () -> jwtService.parse(expired));
 
@@ -76,8 +76,14 @@ class JwtServiceTest {
     }
 
     @Test
-    void expiresAt_isInTheFuture() {
-        assertTrue(jwtService.expiresAtMillis() > System.currentTimeMillis());
+    void issue_returnsTokenIdAndExpiryConsistentWithClaims() {
+        IssuedToken issued = jwtService.issue(user(1L, "alice", "USER"));
+
+        VerifiedToken verified = jwtService.verify(issued.token());
+
+        assertEquals(issued.tokenId(), verified.tokenId(), "签发的 jti 必须与令牌里的一致，否则单会话比对会永远失败");
+        assertTrue(issued.expiresAt().isAfter(java.time.Instant.now()));
+        assertEquals(issued.expiresAt().getEpochSecond(), verified.expiresAt().getEpochSecond());
     }
 
     @Test

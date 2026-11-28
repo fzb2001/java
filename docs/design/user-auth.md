@@ -70,6 +70,7 @@ Authorization: Bearer <jwt>
   → AuthInterceptor（只拦 /api/**）
   → JwtService.verify：验签 + 过期 + 取出 jti
   → TokenBlacklist.isRevoked(jti)：查 Redis 吊销名单
+  → SessionRegistry.isCurrent(userId, jti)：查该账号当前会话
   → UserContext.set(principal)
   → afterCompletion 无条件 clear()
 ```
@@ -93,6 +94,21 @@ JWT 的代价是「无法主动作废」，用 jti 黑名单补上：
 登出时把 `jti` 写入 Redis（TTL = 令牌剩余有效期），拦截器验签后查一次。
 这样既不牺牲无状态带来的横向扩展，又能做到「退出立即生效」。
 Redis 不可用时退化为「只验签不查黑名单」，取舍见 [redis-cache.md](redis-cache.md) 第 5 节。
+
+### 单账号单会话
+
+Redis 里还存了一份「该账号当前有效的 jti」（`mm:auth:session:<userId>`）：
+
+```
+登录签发 jti=X → 覆盖写入该账号的当前 jti
+请求校验      → 令牌 jti 与记录不一致 → 401「账号已在其他设备登录」
+```
+
+它和黑名单的分工：黑名单记「这张令牌主动退出」，会话记录表达「这个账号只有最近一次登录有效」。
+退出时**不删除**会话记录——删了会让「读不到记录」按放行处理，更早的令牌反而复活。
+
+取舍与并发语义见 [ADR-015](../adr/015-single-session-per-account.md)。
+可以用 `app.auth.single-session-enabled=false` 关闭，退化为多设备同时在线。
 
 ## 5. 密码存储
 
@@ -137,6 +153,8 @@ Redis 不可用时退化为「只验签不查黑名单」，取舍见 [redis-cac
 - **令牌吊销依赖 Redis**：退出登录会把 jti 写入黑名单（TTL = 剩余有效期），
   Redis 不可用时按「未吊销」放行（见 [redis-cache.md](redis-cache.md) 第 5 节）
 - **登录限流依赖 Redis**：按用户名计数，默认 5 次 / 15 分钟；Redis 不可用时不计数
+- **单账号单会话**：同一账号只能在一处在线，新登录会顶掉旧令牌；
+  需要多设备时设置 `app.auth.single-session-enabled=false`
 - **没有刷新令牌**：令牌过期即重新登录（dev 7 天 / prod 24 小时）
 - **没有操作审计**：登录成功/失败只打日志，没有落表
 - **角色只有两档**：没有「按 Agent 授权给某个用户」这种细粒度共享

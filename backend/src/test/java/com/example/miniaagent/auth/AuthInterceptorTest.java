@@ -23,6 +23,7 @@ class AuthInterceptorTest {
 
     private JwtService jwtService;
     private TokenBlacklist tokenBlacklist;
+    private SessionRegistry sessionRegistry;
     private AuthInterceptor interceptor;
 
     @BeforeEach
@@ -31,7 +32,10 @@ class AuthInterceptorTest {
         properties.setJwtSecret("test-secret-0123456789-0123456789-abcdef");
         jwtService = new JwtService(properties);
         tokenBlacklist = mock(TokenBlacklist.class);
-        interceptor = new AuthInterceptor(jwtService, tokenBlacklist);
+        sessionRegistry = mock(SessionRegistry.class);
+        // 默认会话有效；被顶掉的用例单独覆盖
+        when(sessionRegistry.isCurrent(any(), any())).thenReturn(true);
+        interceptor = new AuthInterceptor(jwtService, tokenBlacklist, sessionRegistry);
         UserContext.clear();
     }
 
@@ -54,7 +58,7 @@ class AuthInterceptorTest {
 
     @Test
     void validToken_bindsPrincipal() {
-        String token = jwtService.issue(user());
+        String token = jwtService.issue(user()).token();
 
         boolean allowed = interceptor.preHandle(request("Bearer " + token), null, new Object());
 
@@ -65,7 +69,7 @@ class AuthInterceptorTest {
 
     @Test
     void afterCompletion_alwaysClearsIdentity() {
-        interceptor.preHandle(request("Bearer " + jwtService.issue(user())), null, new Object());
+        interceptor.preHandle(request("Bearer " + jwtService.issue(user()).token()), null, new Object());
 
         interceptor.afterCompletion(request(null), null, new Object(), null);
 
@@ -81,8 +85,21 @@ class AuthInterceptorTest {
     }
 
     @Test
+    void supersededToken_isRejectedWithOtherDeviceMessage() {
+        String token = jwtService.issue(user()).token();
+        when(sessionRegistry.isCurrent(any(), any())).thenReturn(false);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> interceptor.preHandle(request("Bearer " + token), null, new Object()));
+
+        assertEquals(401, e.getHttpStatus());
+        assertEquals("账号已在其他设备登录，请重新登录", e.getMessage());
+        assertNull(UserContext.current());
+    }
+
+    @Test
     void revokedToken_isRejected() {
-        String token = jwtService.issue(user());
+        String token = jwtService.issue(user()).token();
         when(tokenBlacklist.isRevoked(any())).thenReturn(true);
 
         BusinessException e = assertThrows(BusinessException.class,

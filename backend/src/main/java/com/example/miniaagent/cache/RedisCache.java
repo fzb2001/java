@@ -71,6 +71,46 @@ public class RedisCache {
     }
 
     /**
+     * 写入裸字符串
+     * <p>
+     * 用于令牌 jti、会话标记这类「值本身就是标识符」的场景：
+     * 走 JSON 会被写成 {@code "jti"}（带引号），在 redis-cli 里看一眼会以为值有问题，
+     * 而且读取时要多一次 JSON 解析，没必要。
+     *
+     * @param key   键
+     * @param value 原始字符串
+     * @param ttl   过期时间
+     */
+    public void putRaw(String key, String value, Duration ttl) {
+        if (!properties.isEnabled() || value == null) {
+            return;
+        }
+        try {
+            redis.opsForValue().set(key, value, ttl);
+        } catch (DataAccessException e) {
+            warnUnavailable("写入", key, e);
+        }
+    }
+
+    /**
+     * 读取裸字符串
+     *
+     * @param key 键
+     * @return 值；不存在、未启用或异常返回 empty
+     */
+    public Optional<String> getRaw(String key) {
+        if (!properties.isEnabled()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(redis.opsForValue().get(key));
+        } catch (DataAccessException e) {
+            warnUnavailable("读取", key, e);
+            return Optional.empty();
+        }
+    }
+
+    /**
      * 写缓存
      *
      * @param key   键

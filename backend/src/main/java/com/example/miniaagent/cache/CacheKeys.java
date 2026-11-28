@@ -47,6 +47,16 @@ public class CacheKeys {
     }
 
     /**
+     * 某账号当前有效的会话（值 = jti）
+     *
+     * @param userId 用户 ID
+     * @return 键
+     */
+    public String session(Long userId) {
+        return properties.getKeyPrefix() + ":auth:session:" + userId;
+    }
+
+    /**
      * 某账号的连续登录失败计数
      *
      * @param username 登录名（已归一化）

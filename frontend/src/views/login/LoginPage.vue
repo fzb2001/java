@@ -134,11 +134,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { takeAuthNotice } from '@/utils/token'
 
 type Mode = 'login' | 'register'
 
@@ -193,6 +194,19 @@ function switchMode(next: Mode): void {
   mode.value = next
   formRef.value?.clearValidate()
 }
+
+/**
+ * 从 401 跳转过来时展示原因
+ * <p>
+ * 典型场景：同一账号在另一台设备登录，这张令牌被顶掉。
+ * 不提示的话用户只会看到「突然回到登录页」，会当成 bug。
+ */
+onMounted(() => {
+  const notice = takeAuthNotice()
+  if (notice) {
+    ElMessage.warning({ message: notice, duration: 5000 })
+  }
+})
 
 async function submit(): Promise<void> {
   if (submitting.value) return

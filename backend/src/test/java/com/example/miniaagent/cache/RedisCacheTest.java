@@ -142,6 +142,28 @@ class RedisCacheTest {
     }
 
     @Test
+    void putRaw_storesPlainStringWithoutJsonQuotes() {
+        cache.putRaw("k", "jti-1", Duration.ofMinutes(5));
+
+        // 运维在 redis-cli 里应当看到 0429d9d2-… 而不是 "0429d9d2-…"
+        verify(ops).set("k", "jti-1", Duration.ofMinutes(5));
+    }
+
+    @Test
+    void getRaw_returnsValueAsIs() {
+        when(ops.get("k")).thenReturn("jti-1");
+
+        assertEquals("jti-1", cache.getRaw("k").orElseThrow());
+    }
+
+    @Test
+    void getRaw_redisDown_returnsEmpty() {
+        when(ops.get("k")).thenThrow(new RedisConnectionFailureException("down"));
+
+        assertTrue(cache.getRaw("k").isEmpty());
+    }
+
+    @Test
     void disabled_shortCircuitsWithoutTouchingRedis() {
         properties.setEnabled(false);
 

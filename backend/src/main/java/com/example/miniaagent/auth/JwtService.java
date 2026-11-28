@@ -47,14 +47,16 @@ public class JwtService {
      * 签发令牌
      *
      * @param user 用户
-     * @return 紧凑格式的 JWT
+     * @return 令牌 + jti + 过期时间
      */
-    public String issue(User user) {
+    public IssuedToken issue(User user) {
         Instant now = Instant.now();
         Instant exp = now.plus(properties.getTokenTtlHours(), ChronoUnit.HOURS);
-        return Jwts.builder()
-                // jti 是「服务端退出」的唯一抓手：JWT 本身无状态，只能靠它做吊销标记
-                .id(UUID.randomUUID().toString())
+        String tokenId = UUID.randomUUID().toString();
+        String token = Jwts.builder()
+                // jti 是「吊销」与「单会话」两个能力的共同抓手：
+                // 吊销按它记黑名单，单会话按它比对当前登录
+                .id(tokenId)
                 .subject(String.valueOf(user.getId()))
                 .claim(CLAIM_USERNAME, user.getUsername())
                 .claim(CLAIM_NICKNAME, user.getNickname())
@@ -63,15 +65,7 @@ public class JwtService {
                 .expiration(Date.from(exp))
                 .signWith(key)
                 .compact();
-    }
-
-    /**
-     * 令牌过期时间（毫秒时间戳），供前端提前续期或提示
-     *
-     * @return 过期时间戳
-     */
-    public long expiresAtMillis() {
-        return Instant.now().plus(properties.getTokenTtlHours(), ChronoUnit.HOURS).toEpochMilli();
+        return new IssuedToken(token, tokenId, exp);
     }
 
     /**
